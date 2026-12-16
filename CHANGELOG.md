@@ -3,6 +3,13 @@
 All notable changes to milpa/desktop-app are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.96.1](https://github.com/getmilpa/agent-workspace/compare/v0.96.0...v0.96.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **manifest:** upgrade capability briefing, contracts, and metadata ([#158](https://github.com/getmilpa/agent-workspace/issues/158)) ([9c9a11e](https://github.com/getmilpa/agent-workspace/commit/9c9a11e0689b8322b610c37d4334fc0360374002))
+
 ## [0.96.0](https://github.com/getmilpa/agent-workspace/compare/v0.95.0...v0.96.0) (2026-11-14)
 
 
