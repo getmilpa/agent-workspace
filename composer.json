@@ -62,6 +62,9 @@
                 "provides": [
                     "agent-workspace"
                 ],
+                "contracts": {
+                    "agent-workspace": "Milpa\\AgentWorkspace\\AgentWorkspacePlugin"
+                },
                 "plugins": [
                     "Milpa\\AgentWorkspace\\AgentWorkspacePlugin"
                 ],
