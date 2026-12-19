@@ -52,6 +52,31 @@ final class LedgerSession
     /** The event a leg records with the context window it obeys (greenhouse decisions/0513 §5). */
     public const string WINDOW_COMPOSED = 'session.window_composed';
 
+    private string $goal = '';
+    private string $mode = 'ask';
+    private ?string $startedBy = null;
+    private int $turns = 0;
+    private int $steps = 0;
+    private int $tokens = 0;
+    private int $contextTokens = 0;
+    private int $toolCalls = 0;
+    private int $lastUser = 0;
+    private int $lastAnswer = 0;
+    private int $lastRunEnd = 0;
+    private ?string $question = null;
+    private ?string $sequence = null;
+    private bool $ended = false;
+    private ?int $window = null;
+
+    /** @var array<string, array{title: string, status: string, origin: string}> */
+    private array $todos = [];
+
+    /** @var list<array{seq: int, type: string, data: string}> */
+    private array $activity = [];
+
+    /** @var array{verified: bool, reasons: list<string>, scope: string, seq: int, rehearsed?: array{calls: int, of_verbs_that_change_state: int, applied: false}}|null */
+    private ?array $closure = null;
+
     /**
      * Every session the ledger holds, folded, keyed by id — in the order they first appeared.
      *
@@ -90,147 +115,175 @@ final class LedgerSession
      */
     public static function fold(string $id, array $rows): array
     {
-        $goal = '';
-        $mode = 'ask';
-        $startedBy = null;
-        $turns = 0;
-        $steps = 0;
-        $tokens = 0;
-        $contextTokens = 0;
-        $toolCalls = 0;
-        $lastUser = 0;
-        $lastAnswer = 0;
-        $lastRunEnd = 0;
-        $question = null;
-        $sequence = null;
-        $ended = false;
-        /** @var array<string, array{title: string, status: string, origin: string}> $todos */
-        $todos = [];
-        $activity = [];
-        /** @var array{verified: bool, reasons: list<string>, scope: string, seq: int, rehearsed?: array{calls: int, of_verbs_that_change_state: int, applied: false}}|null $closure */
-        $closure = null;
-        $window = null;
-
+        $session = new self();
         foreach ($rows as $event) {
             $type = (string) ($event['type'] ?? '');
             $seq = (int) ($event['seq'] ?? 0);
-            /** @var array<string, mixed> $p */
-            $p = \is_array($event['payload'] ?? null) ? $event['payload'] : [];
-            switch ($type) {
-                case 'session.started':
-                    $goal = self::str($p['goal'] ?? null);
-                    $mode = self::str($p['mode'] ?? null) ?: 'ask';
-                    $startedBy = \is_array($p['by'] ?? null) ? (self::str($p['by']['id'] ?? null) ?: null) : null;
-                    break;
-                case 'session.goal_changed':
-                    $goal = self::str($p['goal'] ?? null) ?: $goal;
-                    break;
-                case 'session.mode_changed':
-                    $mode = self::str($p['mode'] ?? null) ?: $mode;
-                    break;
-                case 'session.turn':
-                    if (($p['role'] ?? '') === 'assistant') {
-                        $lastAnswer = $seq;
-                    } elseif (\is_string($p['content'] ?? null) && str_starts_with($p['content'], self::HOUSE_VOICE)) {
-                        // The house told the session a fact; nobody asked it to work (greenhouse decisions/0513 §2).
-                    } else {
-                        ++$turns;
-                        $lastUser = $seq;
-                        // A new request reopens the work: the verdict answered the one before it.
-                        $closure = null;
-                    }
-                    break;
-                case 'session.closure_derived':
-                    // THE HOUSE'S VERDICT on the leg that just ended (greenhouse decisions/0509 §7): whether it
-                    // verified the work, on what, and why not. The todos are the session's claim; this is the
-                    // house's — a board of DONE cards next to a verdict nobody shows says «done» twice.
-                    $closure = [
-                        'verified' => ($p['verified'] ?? null) === true,
-                        'reasons' => array_values(array_filter(
-                            \is_array($p['reasons'] ?? null) ? $p['reasons'] : [],
-                            static fn (mixed $reason): bool => \is_string($reason) && $reason !== '',
-                        )),
-                        'scope' => self::str($p['scope'] ?? null),
-                        'seq' => $seq,
-                        // What was rehearsed and not applied, when the house said it (greenhouse decisions/0605, R2).
-                    ] + Rehearsed::beside($p['rehearsed'] ?? null);
-                    break;
-                case 'session.model_called':
-                    ++$steps;
-                    break;
-                case self::WINDOW_COMPOSED:
-                    $window = \is_int($p['tokens'] ?? null) && $p['tokens'] > 0 ? $p['tokens'] : $window;
-                    break;
-                case 'session.run_terminated':
-                    // The invocation returned even when no answer was produced. Its reason does not
-                    // decide success; a later user turn remains active (greenhouse 0396/0714).
-                    $lastRunEnd = $seq;
-                    break;
-                case 'session.model_returned':
-                    $usage = \is_array($p['usage'] ?? null) ? $p['usage'] : [];
-                    $tokens += (int) ($usage['total_tokens'] ?? 0);
-                    if (isset($usage['prompt_tokens'])) {
-                        $contextTokens = (int) $usage['prompt_tokens'];
-                    }
-                    break;
-                case 'session.tool_called':
-                    ++$toolCalls;
-                    break;
-                case 'session.todo_changed':
-                    $todoId = self::str($p['id'] ?? null);
-                    if ($todoId !== '') {
-                        $todos[$todoId] = [
-                            'title' => self::str($p['text'] ?? null) ?: '(untitled)',
-                            'status' => self::str($p['status'] ?? null) ?: 'pending',
-                            'origin' => self::str($p['origin'] ?? null) ?: ($todos[$todoId]['origin'] ?? 'planned'),
-                        ];
-                    }
-                    break;
-                case 'session.question_asked':
-                    $question = self::str($p['question'] ?? null) ?: '?';
-                    break;
-                case 'session.question_answered':
-                case 'session.answer_window_closed':
-                    $question = null;
-                    break;
-                case 'session.sequence_paused':
-                    $sequence = self::str($p['sequenceId'] ?? null) ?: '?';
-                    break;
-                case 'session.sequence_resumed':
-                    $sequence = null;
-                    break;
-                case 'session.ended':
-                    $ended = true;
-                    break;
-                default:
-                    break;
-            }
-            $activity[] = ['seq' => $seq, 'type' => $type, 'data' => self::brief($p)];
+            $payload = \is_array($event['payload'] ?? null) ? $event['payload'] : [];
+            $session->apply($type, $seq, $payload);
+            $session->activity[] = ['seq' => $seq, 'type' => $type, 'data' => self::brief($payload)];
         }
 
-        $state = $ended ? 'ended'
-            : ($question !== null ? 'waiting'
-            : ($sequence !== null ? 'paused'
-            : ($lastUser > max($lastAnswer, $lastRunEnd) ? 'working' : 'idle')));
+        return $session->summary($id);
+    }
+
+    /**
+     * Apply one fact to the session. Unrecognised events still have their place in the activity.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function apply(string $type, int $seq, array $payload): void
+    {
+        match ($type) {
+            'session.started' => $this->start($payload),
+            'session.goal_changed' => $this->goal = self::field($payload, 'goal', $this->goal),
+            'session.mode_changed' => $this->mode = self::field($payload, 'mode', $this->mode),
+            'session.turn' => $this->turn($seq, $payload),
+            default => $this->work($type, $seq, $payload),
+        };
+    }
+
+    /** @param array<string, mixed> $payload */
+    private static function field(array $payload, string $name, string $fallback): string
+    {
+        return self::str($payload[$name] ?? null) ?: $fallback;
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function start(array $payload): void
+    {
+        $this->goal = self::str($payload['goal'] ?? null);
+        $this->mode = self::field($payload, 'mode', 'ask');
+        $this->startedBy = \is_array($payload['by'] ?? null) ? (self::str($payload['by']['id'] ?? null) ?: null) : null;
+    }
+
+    /**
+     * Only a person's new request reopens the work. A house notice records a fact (decisions/0513 §2).
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function turn(int $seq, array $payload): void
+    {
+        if (($payload['role'] ?? '') === 'assistant') {
+            $this->lastAnswer = $seq;
+        } elseif (!\is_string($payload['content'] ?? null) || !str_starts_with($payload['content'], self::HOUSE_VOICE)) {
+            ++$this->turns;
+            $this->lastUser = $seq;
+            $this->closure = null;
+        }
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function work(string $type, int $seq, array $payload): void
+    {
+        match ($type) {
+            'session.closure_derived' => $this->verdict($seq, $payload),
+            'session.todo_changed' => $this->todo($payload),
+            'session.model_called' => ++$this->steps,
+            'session.model_returned' => $this->usage($payload['usage'] ?? null),
+            'session.tool_called' => ++$this->toolCalls,
+            self::WINDOW_COMPOSED => $this->windowSize($payload['tokens'] ?? null),
+            default => $this->transition($type, $seq, $payload),
+        };
+    }
+
+    /**
+     * A run can return without an answer. Its termination closes the turn, not the session (0396/0714).
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function transition(string $type, int $seq, array $payload): void
+    {
+        match ($type) {
+            'session.question_asked' => $this->question = self::field($payload, 'question', '?'),
+            'session.question_answered', 'session.answer_window_closed' => $this->question = null,
+            'session.sequence_paused' => $this->sequence = self::field($payload, 'sequenceId', '?'),
+            'session.sequence_resumed' => $this->sequence = null,
+            'session.run_terminated' => $this->lastRunEnd = $seq,
+            'session.ended' => $this->ended = true,
+            default => null,
+        };
+    }
+
+    /**
+     * Track the house's verdict separately from the session's own todos (decisions/0509 §7).
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function verdict(int $seq, array $payload): void
+    {
+        $this->closure = [
+            'verified' => ($payload['verified'] ?? null) === true,
+            'reasons' => array_values(array_filter(
+                \is_array($payload['reasons'] ?? null) ? $payload['reasons'] : [],
+                static fn (mixed $reason): bool => \is_string($reason) && $reason !== '',
+            )),
+            'scope' => self::str($payload['scope'] ?? null),
+            'seq' => $seq,
+        ] + Rehearsed::beside($payload['rehearsed'] ?? null);
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function todo(array $payload): void
+    {
+        $id = self::str($payload['id'] ?? null);
+        if ($id !== '') {
+            $this->todos[$id] = [
+                'title' => self::field($payload, 'text', '(untitled)'),
+                'status' => self::field($payload, 'status', 'pending'),
+                'origin' => self::field($payload, 'origin', $this->todos[$id]['origin'] ?? 'planned'),
+            ];
+        }
+    }
+
+    /** Total tokens accumulate. The last reported prompt size describes the current context. */
+    private function usage(mixed $usage): void
+    {
+        if (\is_array($usage)) {
+            $this->tokens += (int) ($usage['total_tokens'] ?? 0);
+            if (isset($usage['prompt_tokens'])) {
+                $this->contextTokens = (int) $usage['prompt_tokens'];
+            }
+        }
+    }
+
+    /** Keep the last valid context window. */
+    private function windowSize(mixed $tokens): void
+    {
+        if (\is_int($tokens) && $tokens > 0) {
+            $this->window = $tokens;
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function summary(string $id): array
+    {
+        $state = match (true) {
+            $this->ended => 'ended',
+            $this->question !== null => 'waiting',
+            $this->sequence !== null => 'paused',
+            $this->lastUser > max($this->lastAnswer, $this->lastRunEnd) => 'working',
+            default => 'idle',
+        };
 
         return [
             'id' => $id,
-            'goal' => $goal,
-            'mode' => $mode,
+            'goal' => $this->goal,
+            'mode' => $this->mode,
             'state' => $state,
-            'turns' => $turns,
-            'steps' => $steps,
-            'tokens' => $tokens,
-            'context_tokens' => $contextTokens,
-            'window' => $window,
-            'tool_calls' => $toolCalls,
-            'work' => array_values($todos),
-            'closure' => $closure,
-            'activity' => $activity,
-            'started_by' => $startedBy,
-            'question' => $question,
-            'sequence' => $sequence,
-            'ended' => $ended,
+            'turns' => $this->turns,
+            'steps' => $this->steps,
+            'tokens' => $this->tokens,
+            'context_tokens' => $this->contextTokens,
+            'window' => $this->window,
+            'tool_calls' => $this->toolCalls,
+            'work' => array_values($this->todos),
+            'closure' => $this->closure,
+            'activity' => $this->activity,
+            'started_by' => $this->startedBy,
+            'question' => $this->question,
+            'sequence' => $this->sequence,
+            'ended' => $this->ended,
         ];
     }
 
