@@ -22,7 +22,7 @@ namespace Milpa\AgentWorkspace\Data;
  * sequence the human had just answered (greenhouse evidence/0561, Rod: «todo sincronizado»). The ledger
  * `var/agent-sessions.jsonl` already holds everything a header, a counter, a work board and an activity
  * stream need; this folds one stream of it into one record, by the format the event store pins (one JSON
- * line per event: `stream_id`, `type`, `payload`, `seq`). It depends on no package: the file is the contract.
+ * line per event: `stream_id`, `type`, `payload`, `seq`). LedgerRows restores versioned values before the fold.
  *
  * What the fold answers, and from which facts:
  *   goal · `session.started`, then `session.goal_changed`      mode · `session.started`, then `session.mode_changed`
@@ -39,6 +39,14 @@ namespace Milpa\AgentWorkspace\Data;
  * A turn in the HOUSE's voice (`[house] …`, the grant notice of greenhouse decisions/0495) is kept in the activity and
  * the thread, but it is not the human's: it opens no work, counts as no turn and reopens no verdict (decisions/0513 §2).
  *
+ * @phpstan-type Verdict array{verified: bool, reasons: list<string>, scope: string, seq: int, rehearsed?: array{calls: int, of_verbs_that_change_state: int, applied: false}}
+ * @phpstan-type Summary array{
+ *     id: string, goal: string, mode: string, state: string, turns: int, steps: int,
+ *     tokens: int|float, context_tokens: int, window: ?int, tool_calls: int,
+ *     work: list<array{title: string, status: string, origin: string}>, closure: ?Verdict,
+ *     activity: list<array{seq: int, type: string, data: string}>, started_by: ?string,
+ *     question: ?string, sequence: ?string, ended: bool
+ * }
  * @phpstan-type Entry array{seq: int, type: string, data: string, payload: array<string, mixed>}
  */
 final class LedgerSession
@@ -76,13 +84,13 @@ final class LedgerSession
     /** @var list<array{seq: int, type: string, data: string}> */
     private array $activity = [];
 
-    /** @var array{verified: bool, reasons: list<string>, scope: string, seq: int, rehearsed?: array{calls: int, of_verbs_that_change_state: int, applied: false}}|null */
+    /** @var Verdict|null */
     private ?array $closure = null;
 
     /**
      * Every session the ledger holds, folded, keyed by id — in the order they first appeared.
      *
-     * @return array<string, array<string, mixed>>
+     * @return array<string, Summary>
      */
     public static function all(string $file): array
     {
@@ -105,7 +113,7 @@ final class LedgerSession
      *
      * @param list<array<string, mixed>> $rows the stream's events, sorted by `seq`
      *
-     * @return array<string, mixed>
+     * @return Summary
      */
     public static function fold(string $id, array $rows): array
     {
@@ -140,7 +148,7 @@ final class LedgerSession
     /**
      * @param iterable<Entry> $entries
      *
-     * @return array<string, mixed>
+     * @return Summary
      */
     private static function reduce(string $id, iterable $entries): array
     {
@@ -203,7 +211,10 @@ final class LedgerSession
     private function work(string $type, int $seq, array $payload): void
     {
         match ($type) {
-            'session.closure_derived' => $this->verdict($seq, $payload),
+            'session.closure_derived' => $this->closure = self::verdict($payload) + [
+                'scope' => self::str($payload['scope'] ?? null),
+                'seq' => $seq,
+            ] + Rehearsed::beside($payload['rehearsed'] ?? null),
             'session.todo_changed' => $this->todo($payload),
             'session.model_called' => ++$this->steps,
             'session.model_returned' => $this->usage($payload['usage'] ?? null),
@@ -232,21 +243,24 @@ final class LedgerSession
     }
 
     /**
-     * Track the house's verdict separately from the session's own todos (decisions/0509 §7).
+     * The transcript and summary read the same decision (0509 $7). Each surface keeps its own
+     * scope formatting, and only the summary carries the event position.
+     *
+     * @internal
      *
      * @param array<string, mixed> $payload
+     *
+     * @return array{verified: bool, reasons: list<string>}
      */
-    private function verdict(int $seq, array $payload): void
+    public static function verdict(array $payload): array
     {
-        $this->closure = [
+        return [
             'verified' => ($payload['verified'] ?? null) === true,
             'reasons' => array_values(array_filter(
                 \is_array($payload['reasons'] ?? null) ? $payload['reasons'] : [],
                 static fn (mixed $reason): bool => \is_string($reason) && $reason !== '',
             )),
-            'scope' => self::str($payload['scope'] ?? null),
-            'seq' => $seq,
-        ] + Rehearsed::beside($payload['rehearsed'] ?? null);
+        ];
     }
 
     /** @param array<string, mixed> $payload */
@@ -281,7 +295,7 @@ final class LedgerSession
         }
     }
 
-    /** @return array<string, mixed> */
+    /** @return Summary */
     private function summary(string $id): array
     {
         $state = match (true) {
