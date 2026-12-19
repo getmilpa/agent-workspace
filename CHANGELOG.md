@@ -3,6 +3,14 @@
 All notable changes to milpa/desktop-app are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.96.2](https://github.com/getmilpa/agent-workspace/compare/v0.96.1...v0.96.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* Stream the session board and transcript while preserving full activity previews for model calls.
+* Reject incomplete checks or active workflows when the release guard times out.
+
 ## [0.96.1](https://github.com/getmilpa/agent-workspace/compare/v0.96.0...v0.96.1) (2026-12-16)
 
 
