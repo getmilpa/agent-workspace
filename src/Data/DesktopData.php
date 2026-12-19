@@ -87,15 +87,7 @@ final class DesktopData
         if ($agentSid === '' || $file === null || !is_file($file)) {
             return [];
         }
-        $rows = [];
-        foreach (file($file, \FILE_IGNORE_NEW_LINES | \FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
-            $event = json_decode($line, true);
-            if (!\is_array($event) || ($event['stream_id'] ?? null) !== 'agent-session:' . $agentSid) {
-                continue;
-            }
-            $rows[] = $event;
-        }
-        usort($rows, static fn (array $a, array $b): int => (int) ($a['seq'] ?? 0) <=> (int) ($b['seq'] ?? 0));
+        $rows = LedgerRows::transcript($file, $agentSid);
         // WHAT A PERSON'S OWN SESSION WAS REFUSED AND NOBODY CAN GRANT (greenhouse decisions/0609, path 1, I2), by the
         // seq of the refused call — the house's judgement, read; never this package's reading of a sentence.
         $unseated = $this->refusedToAPerson($agentSid);
@@ -231,7 +223,7 @@ final class DesktopData
             return [];
         }
 
-        return $class::forRoot($kernel->root(), new \Milpa\Agent\SessionStore(new \Milpa\EventStore\FileEventStore($file)), self::built($kernel))->refusedToAPerson($agentSid);
+        return $class::forRoot($kernel->root(), self::sessionsAt($file), self::built($kernel))->refusedToAPerson($agentSid);
     }
 
     /**
@@ -299,6 +291,28 @@ final class DesktopData
         $id = $this->currentSessionId();
 
         return $id !== '' && ($this->session($id) !== null || $this->storeRecord($id) !== null);
+    }
+
+    /** Use the agent's read policy where available. Older installations expose only the event store. */
+    private static function sessionsAt(string $file): \Milpa\Agent\SessionStore
+    {
+        return new \Milpa\Agent\SessionStore(
+            class_exists(\Milpa\Agent\SessionFile::class)
+                ? \Milpa\Agent\SessionFile::open($file)
+                : new \Milpa\EventStore\FileEventStore($file),
+        );
+    }
+
+    /** The inbox and token budget belong to the booted kernel, even when a different transcript is open. */
+    private function kernelSessions(): ?\Milpa\Agent\SessionStore
+    {
+        if (!class_exists(\Milpa\Agent\SessionStore::class) || !class_exists(\Milpa\EventStore\FileEventStore::class)) {
+            return null;
+        }
+        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
+        $file = $kernel instanceof Kernel ? $kernel->root() . '/var/agent-sessions.jsonl' : null;
+
+        return $file !== null && is_file($file) ? self::sessionsAt($file) : null;
     }
 
     /** The ledger the agent writes: the one handed to the constructor, else the booted app's `var/agent-sessions.jsonl`. */
@@ -507,24 +521,8 @@ final class DesktopData
      */
     public function pendingDecisions(): array
     {
-        // The agent op builds its own store at `<root>/var/agent-sessions.jsonl` rather than registering one
-        // ({@see \Milpa\AppRuntime\Operations\AgentOperations}); read the SAME file so the inbox sees the
-        // questions the agent parked. Guarded so an app without the agent/event-store packages degrades to none.
-        if (!class_exists(\Milpa\Agent\SessionStore::class) || !class_exists(\Milpa\EventStore\FileEventStore::class)) {
-            return [];
-        }
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
-        if (!$kernel instanceof Kernel) {
-            return [];
-        }
-        $file = $kernel->root() . '/var/agent-sessions.jsonl';
-        if (!is_file($file)) {
-            return [];
-        }
-        $store = new \Milpa\Agent\SessionStore(new \Milpa\EventStore\FileEventStore($file));
-
         $out = [];
-        foreach ($store->loadAll() as $session) {
+        foreach ($this->kernelSessions()?->loadAll() ?? [] as $session) {
             if ($session->question === null) {
                 continue;
             }
@@ -578,7 +576,7 @@ final class DesktopData
         // WHAT THE HOUSE BUILT is handed to the frontier (greenhouse decisions/0590): with it, a seat's call to a verb
         // of a capability built here that no person admitted is listed apart, under `admissions`, with the contract
         // to admit. A runtime that does not know built capabilities takes no third argument and lists none.
-        return $class::forRoot($kernel->root(), new \Milpa\Agent\SessionStore(new \Milpa\EventStore\FileEventStore($file)), self::built($kernel))->sessionsFor($principal);
+        return $class::forRoot($kernel->root(), self::sessionsAt($file), self::built($kernel))->sessionsFor($principal);
     }
 
     /**
@@ -669,7 +667,7 @@ final class DesktopData
         $parkedOn = [];
         $file = $kernel->root() . '/var/agent-sessions.jsonl';
         if (class_exists(\Milpa\Agent\SessionStore::class) && class_exists(\Milpa\EventStore\FileEventStore::class) && is_file($file)) {
-            $store = new \Milpa\Agent\SessionStore(new \Milpa\EventStore\FileEventStore($file));
+            $store = self::sessionsAt($file);
             foreach ($store->loadAll() as $session) {
                 if ($session->pausedSequence === null) {
                     continue;
@@ -1263,19 +1261,7 @@ final class DesktopData
      */
     public function tokenBudget(string $agentSessionId = ''): array
     {
-        if ($agentSessionId === '' || !class_exists(\Milpa\Agent\SessionStore::class) || !class_exists(\Milpa\EventStore\FileEventStore::class)) {
-            return [];
-        }
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
-        if (!$kernel instanceof Kernel) {
-            return [];
-        }
-        $file = $kernel->root() . '/var/agent-sessions.jsonl';
-        $id = $agentSessionId;
-        if (!is_file($file)) {
-            return [];
-        }
-        $session = (new \Milpa\Agent\SessionStore(new \Milpa\EventStore\FileEventStore($file)))->load($id);
+        $session = $agentSessionId === '' ? null : $this->kernelSessions()?->load($agentSessionId);
         if ($session === null) {
             return [];
         }

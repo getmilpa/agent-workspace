@@ -67,6 +67,34 @@ final class DesktopDataTest extends TestCase
         }
     }
 
+    public function testPendingDecisionsUseTheKernelLedgerEvenWithASeparateTranscript(): void
+    {
+        $root = sys_get_temp_dir() . '/milpa-decisions-' . bin2hex(random_bytes(8));
+        mkdir($root . '/var', 0700, true);
+        $file = $root . '/var/agent-sessions.jsonl';
+        try {
+            $kernel = Kernel::boot(['root' => $root, 'plugins' => []]);
+            $kernel->container()->registerService(Kernel::class, $kernel);
+            $desktop = new DesktopData($kernel->container(), ledgerPath: $root . '/other.jsonl');
+            $store = new \Milpa\Agent\SessionStore(new \Milpa\EventStore\FileEventStore($file));
+            $store->start('review', 'Check the release');
+            $store->ask('review', new \Milpa\Agent\PendingQuestion('verify', 'Proceed?', why: '{"operation":"publish"}'));
+            $before = file_get_contents($file);
+            self::assertSame([], $desktop->transcript('review'));
+            $decisions = $desktop->pendingDecisions();
+            self::assertSame(['review'], array_column($decisions, 'session'));
+            self::assertSame('verify', $decisions[0]['question_id']);
+            self::assertSame('publish', $decisions[0]['operation']);
+            self::assertSame($before, file_get_contents($file));
+        } finally {
+            if (is_file($file)) {
+                unlink($file);
+            }
+            rmdir($root . '/var');
+            rmdir($root);
+        }
+    }
+
     public function testCapabilitiesAreTheBootedPluginsMetadata(): void
     {
         $kernel = Kernel::boot(['root' => sys_get_temp_dir(), 'plugins' => [AgentWorkspacePlugin::class]]);

@@ -14,7 +14,9 @@ declare(strict_types=1);
 
 namespace Milpa\AgentWorkspace\Tests\Data;
 
+use Milpa\AgentWorkspace\Data\DesktopData;
 use Milpa\AgentWorkspace\Data\LedgerSession;
+use Milpa\Container\DIContainer;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -116,6 +118,13 @@ final class LedgerSessionTest extends TestCase
         self::assertSame([], $empty['work']);
     }
 
+    public function testTokenTotalsKeepTheNativeSumWhenTheyExceedAnInteger(): void
+    {
+        $usage = ['session.model_returned', ['usage' => ['total_tokens' => \PHP_INT_MAX]]];
+        $record = LedgerSession::fold('large', self::rows('large', [$usage, $usage]));
+        self::assertSame(\PHP_INT_MAX + \PHP_INT_MAX, $record['tokens']);
+    }
+
     public function testAllReadsEveryStreamOfTheFileOnceAndIgnoresWhatIsNotASession(): void
     {
         $file = tempnam(sys_get_temp_dir(), 'ledger');
@@ -134,5 +143,96 @@ final class LedgerSessionTest extends TestCase
         self::assertSame([], LedgerSession::all($file . '.missing'));
 
         unlink($file);
+    }
+
+    public function testActivityUsesTheOriginalModelInputAtTheUnicodePreviewBoundary(): void
+    {
+        $short = ['messages' => [['role' => 'user', 'content' => '¿café/🌱?']], 'window' => ['東京']];
+        $prefix = '{"window":["';
+        $suffix = '"]}';
+        $fit = str_repeat('苗', 160 - \strlen($prefix . $suffix));
+        $rows = self::rows('thread', [
+            ['session.model_called', $short],
+            ['session.model_called', ['window' => [$fit]]],
+            ['session.model_called', ['window' => [$fit . '界']]],
+        ]);
+        $rows[0]['data'] = 'untrusted preview';
+        $before = $rows;
+        $expected = [
+            '{"messages":[{"role":"user","content":"¿café/🌱?"}],"window":["東京"]}',
+            $prefix . $fit . $suffix,
+            $prefix . $fit . '…',
+        ];
+        $record = LedgerSession::fold('thread', $rows);
+        self::assertSame($expected, array_column($record['activity'], 'data'));
+        self::assertSame(3, $record['steps']);
+        self::assertSame($before, $rows);
+
+        $file = tempnam(sys_get_temp_dir(), 'ledger-');
+        try {
+            $bytes = implode("\n", array_map(static fn (array $row): string => json_encode($row, \JSON_THROW_ON_ERROR), array_reverse($rows)));
+            file_put_contents($file, $bytes);
+            self::assertSame(['thread' => $record], LedgerSession::all($file));
+            self::assertSame($bytes, file_get_contents($file));
+        } finally {
+            unlink($file);
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testTheBoardAndTranscriptReleaseEachModelInputAsTheyRead(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'ledger-');
+        try {
+            $input = ['messages' => [str_repeat('x', 128 * 1024)]];
+            for ($seq = 1; $seq <= 96; ++$seq) {
+                $row = self::rows('large', [['session.model_called', $input]], $seq)[0];
+                file_put_contents($file, json_encode($row, \JSON_THROW_ON_ERROR) . "\n", \FILE_APPEND);
+            }
+            $desktop = new DesktopData(new DIContainer(), ledgerPath: $file);
+            memory_reset_peak_usage();
+            $start = memory_get_usage();
+            $session = LedgerSession::all($file)['large'];
+            $thread = $desktop->transcript('large');
+            $extra = memory_get_peak_usage() - $start;
+
+            self::assertSame(96, $session['steps']);
+            self::assertCount(96, $session['activity']);
+            self::assertSame([], $thread);
+            self::assertLessThan(filesize($file) / 2, $extra, 'Neither reader needs the entire ledger in memory.');
+        } finally {
+            unlink($file);
+        }
+    }
+
+    public function testTheBoardAndThreadKeepStableOrderAndExactSessionIds(): void
+    {
+        $rows = self::rows('7', [
+            ['session.turn', ['role' => 'user', 'content' => 'first']],
+            ['session.model_called', ['messages' => ['private input']]],
+            ['session.turn', ['role' => 'assistant', 'content' => 'second']],
+            ['session.unknown', ['note' => 'activity only']],
+        ]);
+        $rows[2]['seq'] = $rows[1]['seq'];
+        $other = self::rows('07', [['session.turn', ['role' => 'user', 'content' => 'other']]]);
+        $file = tempnam(sys_get_temp_dir(), 'ledger-');
+        try {
+            $mixed = [$rows[1], $other[0], $rows[2], $rows[0], $rows[3]];
+            $bytes = implode("\r\n", array_map(static fn (array $row): string => json_encode($row, \JSON_THROW_ON_ERROR), $mixed));
+            file_put_contents($file, "null\n42\n\n{\"stream_id\":7}\n" . $bytes . "\n{\"stream_id\":");
+            $all = LedgerSession::all($file);
+            self::assertSame([7, '07'], array_keys($all));
+            self::assertSame(LedgerSession::fold('7', $rows), $all[7]);
+            self::assertSame(LedgerSession::fold('07', $other), $all['07']);
+            $desktop = new DesktopData(new DIContainer(), ledgerPath: $file);
+            self::assertSame([['kind' => 'user', 'text' => 'first'], ['kind' => 'agent', 'text' => 'second']], $desktop->transcript('7'));
+            self::assertSame([['kind' => 'user', 'text' => 'other']], $desktop->transcript('07'));
+            self::assertSame([], $desktop->transcript('absent'));
+            self::assertSame([], $desktop->transcript(''));
+            self::assertSame([], LedgerSession::all(''));
+        } finally {
+            unlink($file);
+        }
     }
 }

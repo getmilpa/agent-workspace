@@ -38,6 +38,8 @@ namespace Milpa\AgentWorkspace\Data;
  *
  * A turn in the HOUSE's voice (`[house] …`, the grant notice of greenhouse decisions/0495) is kept in the activity and
  * the thread, but it is not the human's: it opens no work, counts as no turn and reopens no verdict (decisions/0513 §2).
+ *
+ * @phpstan-type Entry array{seq: int, type: string, data: string, payload: array<string, mixed>}
  */
 final class LedgerSession
 {
@@ -57,7 +59,7 @@ final class LedgerSession
     private ?string $startedBy = null;
     private int $turns = 0;
     private int $steps = 0;
-    private int $tokens = 0;
+    private int|float $tokens = 0;
     private int $contextTokens = 0;
     private int $toolCalls = 0;
     private int $lastUser = 0;
@@ -84,23 +86,15 @@ final class LedgerSession
      */
     public static function all(string $file): array
     {
-        if ($file === '' || !is_file($file)) {
-            return [];
-        }
-        /** @var array<string, list<array<string, mixed>>> $streams */
         $streams = [];
-        foreach (file($file, \FILE_IGNORE_NEW_LINES | \FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
-            $event = json_decode($line, true);
-            if (!\is_array($event) || !\is_string($event['stream_id'] ?? null) || !str_starts_with($event['stream_id'], self::PREFIX)) {
-                continue;
-            }
-            $streams[substr($event['stream_id'], \strlen(self::PREFIX))][] = $event;
+        foreach (self::project(LedgerRows::events($file)) as $id => $entry) {
+            $streams[$id][] = $entry;
         }
 
         $out = [];
         foreach ($streams as $id => $rows) {
-            usort($rows, static fn (array $a, array $b): int => (int) ($a['seq'] ?? 0) <=> (int) ($b['seq'] ?? 0));
-            $out[(string) $id] = self::fold((string) $id, $rows);
+            usort($rows, static fn (array $a, array $b): int => $a['seq'] <=> $b['seq']);
+            $out[$id] = self::reduce((string) $id, $rows);
         }
 
         return $out;
@@ -115,13 +109,45 @@ final class LedgerSession
      */
     public static function fold(string $id, array $rows): array
     {
-        $session = new self();
-        foreach ($rows as $event) {
+        return self::reduce($id, self::project($rows));
+    }
+
+    /**
+     * Compute the exact activity text before discarding the model input. Even a short message or a
+     * nested window can occur in the first 160 characters. The fold counts the call by its event type.
+     *
+     * @template TKey of array-key
+     *
+     * @param iterable<TKey, array<string, mixed>> $events
+     *
+     * @return \Generator<TKey, Entry>
+     */
+    private static function project(iterable $events): \Generator
+    {
+        foreach ($events as $key => $event) {
             $type = (string) ($event['type'] ?? '');
-            $seq = (int) ($event['seq'] ?? 0);
             $payload = \is_array($event['payload'] ?? null) ? $event['payload'] : [];
-            $session->apply($type, $seq, $payload);
-            $session->activity[] = ['seq' => $seq, 'type' => $type, 'data' => self::brief($payload)];
+
+            yield $key => [
+                'seq' => (int) ($event['seq'] ?? 0),
+                'type' => $type,
+                'data' => self::brief($payload),
+                'payload' => $type === 'session.model_called' ? [] : $payload,
+            ];
+        }
+    }
+
+    /**
+     * @param iterable<Entry> $entries
+     *
+     * @return array<string, mixed>
+     */
+    private static function reduce(string $id, iterable $entries): array
+    {
+        $session = new self();
+        foreach ($entries as $entry) {
+            $session->apply($entry['type'], $entry['seq'], $entry['payload']);
+            $session->activity[] = ['seq' => $entry['seq'], 'type' => $entry['type'], 'data' => $entry['data']];
         }
 
         return $session->summary($id);
