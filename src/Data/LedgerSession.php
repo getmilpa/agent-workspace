@@ -22,7 +22,7 @@ namespace Milpa\AgentWorkspace\Data;
  * sequence the human had just answered (greenhouse evidence/0561, Rod: «todo sincronizado»). The ledger
  * `var/agent-sessions.jsonl` already holds everything a header, a counter, a work board and an activity
  * stream need; this folds one stream of it into one record, by the format the event store pins (one JSON
- * line per event: `stream_id`, `type`, `payload`, `seq`). It depends on no package: the file is the contract.
+ * line per event: `stream_id`, `type`, `payload`, `seq`). LedgerRows restores versioned values before the fold.
  *
  * What the fold answers, and from which facts:
  *   goal · `session.started`, then `session.goal_changed`      mode · `session.started`, then `session.mode_changed`
