@@ -3,6 +3,14 @@
 All notable changes to milpa/desktop-app are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.97.0](https://github.com/getmilpa/agent-workspace/compare/v0.96.2...v0.97.0) (2026-12-19)
+
+### Features
+
+* Read original and versioned session records together under a shared lock. Restore each model call before building its activity preview or transcript.
+* Skip damaged versioned rows and rows that require an unavailable decoder. A valid short or Unicode preview retains its text.
+* When installed, `milpa/event-store` must be at least 0.6.
+
 ## [0.96.2](https://github.com/getmilpa/agent-workspace/compare/v0.96.1...v0.96.2) (2026-12-19)
 
 
