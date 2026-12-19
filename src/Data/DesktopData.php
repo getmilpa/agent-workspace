@@ -29,7 +29,10 @@ use Milpa\Runtime\Kernel;
  * (off the {@see Kernel} the app registers), the MODEL from {@see Config}, the SESSIONS from the app's
  * on-disk session store (JSON files under `desktop.sessions.path`, default `.milpa/sessions/`) with the
  * current session's COUNTERS and WORK board read from that same file, and the AUDIT facts from the shared
- * {@see ShellEventLog}. Missing sources degrade to empty — the screens show nothing rather than invent it.
+ * {@see ShellEventLog}. Missing sources leave their screens empty.
+ *
+ * @phpstan-import-type Summary from LedgerSession
+ * @phpstan-import-type Verdict from LedgerSession
  */
 final class DesktopData
 {
@@ -142,11 +145,7 @@ final class DesktopData
                 // on no screen at all.
                 'session.closure_derived' => [
                     'kind' => 'closure',
-                    'verified' => ($p['verified'] ?? null) === true,
-                    'reasons' => array_values(array_filter(
-                        \is_array($p['reasons'] ?? null) ? $p['reasons'] : [],
-                        static fn (mixed $reason): bool => \is_string($reason) && $reason !== '',
-                    )),
+                    ...LedgerSession::verdict($p),
                     'scope' => $this->str($p['scope'] ?? null),
                     // WHAT WAS REHEARSED AND NOT APPLIED rides beside the verdict (greenhouse decisions/0605, R2): the
                     // thread says it where it says «verified». The datum, read once ({@see Rehearsed}); never a reason.
@@ -210,20 +209,10 @@ final class DesktopData
      */
     private function askTheHouseWhatAPersonWasRefused(string $agentSid): mixed
     {
-        // NAMED AS A STRING, as the seats' frontier is: this package does not require the runtime. A runtime that does
-        // not read these refusals yet has no such method, and then there is nothing to show.
-        $class = self::$frontier;
-        if (!class_exists($class) || !method_exists($class, 'refusedToAPerson')
-            || !class_exists(\Milpa\Agent\SessionStore::class) || !class_exists(\Milpa\EventStore\FileEventStore::class)) {
-            return [];
-        }
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
-        $file = $this->ledgerFile();
-        if (!$kernel instanceof Kernel || $file === null || !is_file($file)) {
-            return [];
-        }
-
-        return $class::forRoot($kernel->root(), self::sessionsAt($file), self::built($kernel))->refusedToAPerson($agentSid);
+        // An older runtime may know about seats alone.
+        return method_exists(self::$frontier, 'refusedToAPerson')
+            ? $this->frontier()?->refusedToAPerson($agentSid) ?? []
+            : [];
     }
 
     /**
@@ -259,13 +248,13 @@ final class DesktopData
         ];
     }
 
-    /** @var array<string, array<string, mixed>>|null every session the ledger holds, folded once per request */
+    /** @var array<string, Summary>|null every session the ledger holds, folded once per request */
     private ?array $ledger = null;
 
     /**
      * Every session the agent's ledger holds, folded by {@see LedgerSession} — the truth the surfaces read.
      *
-     * @return array<string, array<string, mixed>>
+     * @return array<string, Summary>
      */
     public function ledgerSessions(): array
     {
@@ -275,7 +264,7 @@ final class DesktopData
     /**
      * One agent session as the ledger tells it, or `null` when the ledger holds no stream by that id.
      *
-     * @return array<string, mixed>|null
+     * @return Summary|null
      */
     public function session(string $id): ?array
     {
@@ -291,6 +280,17 @@ final class DesktopData
         $id = $this->currentSessionId();
 
         return $id !== '' && ($this->session($id) !== null || $this->storeRecord($id) !== null);
+    }
+
+    /** Look up the booted kernel only when the optional reader is installed. */
+    private function kernel(?string $reader = null): ?Kernel
+    {
+        if ($reader !== null && !class_exists($reader)) {
+            return null;
+        }
+        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
+
+        return $kernel instanceof Kernel ? $kernel : null;
     }
 
     /** Use the agent's read policy where available. Older installations expose only the event store. */
@@ -309,8 +309,7 @@ final class DesktopData
         if (!class_exists(\Milpa\Agent\SessionStore::class) || !class_exists(\Milpa\EventStore\FileEventStore::class)) {
             return null;
         }
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
-        $file = $kernel instanceof Kernel ? $kernel->root() . '/var/agent-sessions.jsonl' : null;
+        $file = $this->kernelLedger();
 
         return $file !== null && is_file($file) ? self::sessionsAt($file) : null;
     }
@@ -318,12 +317,15 @@ final class DesktopData
     /** The ledger the agent writes: the one handed to the constructor, else the booted app's `var/agent-sessions.jsonl`. */
     private function ledgerFile(): ?string
     {
-        if ($this->ledgerPath !== null) {
-            return $this->ledgerPath;
-        }
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
+        return $this->ledgerPath ?? $this->kernelLedger();
+    }
 
-        return $kernel instanceof Kernel ? $kernel->root() . '/var/agent-sessions.jsonl' : null;
+    /** The inbox and budget always read this file, even with a transcript override. */
+    private function kernelLedger(): ?string
+    {
+        $kernel = $this->kernel();
+
+        return $kernel !== null ? $kernel->root() . '/var/agent-sessions.jsonl' : null;
     }
 
     /**
@@ -343,8 +345,8 @@ final class DesktopData
      */
     public function capabilities(): array
     {
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
-        if (!$kernel instanceof Kernel) {
+        $kernel = $this->kernel();
+        if ($kernel === null) {
             return [];
         }
 
@@ -445,8 +447,8 @@ final class DesktopData
         // Named as strings: milpa/app-runtime is where the ledger lives and this package does not require it.
         $ledger = 'Milpa\\AppRuntime\\Identity\\FileEnrollmentStore';
         $line = 'Milpa\\AppRuntime\\Identity\\EnrollmentLine';
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
-        if ($principal === '' || !$kernel instanceof Kernel || !class_exists($ledger) || !class_exists($line)) {
+        $kernel = $this->kernel();
+        if ($principal === '' || $kernel === null || !class_exists($ledger) || !class_exists($line)) {
             return null;
         }
         $key = $line::keyOf($principal);
@@ -562,21 +564,25 @@ final class DesktopData
      */
     public function seatFrontier(string $principal): array
     {
-        // NAMED AS A STRING, like the admin's installer: milpa/app-runtime is where the relation lives and this
-        // package does not require it, so a class reference would be a type this package cannot promise.
-        $class = 'Milpa\\AppRuntime\\Agent\\SeatFrontier';
-        if ($principal === '' || !class_exists($class) || !class_exists(\Milpa\Agent\SessionStore::class) || !class_exists(\Milpa\EventStore\FileEventStore::class)) {
-            return [];
+        return $principal === '' ? [] : ($this->frontier()?->sessionsFor($principal) ?? []);
+    }
+
+    /**
+     * Seats and personal refusals consult the same file, including the explicit transcript override.
+     * Supplying the capabilities built here keeps their admissions separate (decision 0590).
+     */
+    private function frontier(): ?\Milpa\AppRuntime\Agent\SeatFrontier
+    {
+        $class = self::$frontier;
+        if (!class_exists($class) || !class_exists(\Milpa\Agent\SessionStore::class) || !class_exists(\Milpa\EventStore\FileEventStore::class)) {
+            return null;
         }
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
+        $kernel = $this->kernel();
         $file = $this->ledgerFile();
-        if (!$kernel instanceof Kernel || $file === null || !is_file($file)) {
-            return [];
-        }
-        // WHAT THE HOUSE BUILT is handed to the frontier (greenhouse decisions/0590): with it, a seat's call to a verb
-        // of a capability built here that no person admitted is listed apart, under `admissions`, with the contract
-        // to admit. A runtime that does not know built capabilities takes no third argument and lists none.
-        return $class::forRoot($kernel->root(), self::sessionsAt($file), self::built($kernel))->sessionsFor($principal);
+
+        return $kernel !== null && $file !== null && is_file($file)
+            ? $class::forRoot($kernel->root(), self::sessionsAt($file), self::built($kernel))
+            : null;
     }
 
     /**
@@ -607,8 +613,8 @@ final class DesktopData
         if ($principal === '' || !class_exists($class)) {
             return [];
         }
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
-        if (!$kernel instanceof Kernel) {
+        $kernel = $this->kernel();
+        if ($kernel === null) {
             return [];
         }
         // WITH WHAT EACH HOLDS, when the runtime can say it (greenhouse decisions/0590, 0597): what persons admitted
@@ -652,11 +658,8 @@ final class DesktopData
      */
     public function declaredSequences(): array
     {
-        if (!class_exists(\Milpa\AppRuntime\Sequence\DeclaredSequences::class)) {
-            return [];
-        }
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
-        if (!$kernel instanceof Kernel) {
+        $kernel = $this->kernel(\Milpa\AppRuntime\Sequence\DeclaredSequences::class);
+        if ($kernel === null) {
             return [];
         }
         $declared = \Milpa\AppRuntime\Sequence\DeclaredSequences::underRoot($kernel->root());
@@ -687,10 +690,7 @@ final class DesktopData
 
         $rows = [];
         foreach ($declared->names() as $name) {
-            $steps = [];
-            foreach ($declared->stepsOf($name) ?? [] as $step) {
-                $steps[] = $step->operation;
-            }
+            $steps = array_column($declared->stepsOf($name) ?? [], 'operation');
             $sessionId = 'sequence:' . $name;
             $rows[] = [
                 'name' => $name,
@@ -718,25 +718,20 @@ final class DesktopData
      */
     public function skills(): array
     {
-        if (!class_exists(\Milpa\AppRuntime\Agent\Skill\SkillRegistry::class)) {
-            return [];
-        }
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
-        if (!$kernel instanceof Kernel) {
+        $kernel = $this->kernel(\Milpa\AppRuntime\Agent\Skill\SkillRegistry::class);
+        if ($kernel === null) {
             return [];
         }
 
-        $out = [];
-        foreach ((new \Milpa\AppRuntime\Agent\Skill\SkillRegistry($kernel->root()))->all() as $skill) {
-            $out[] = [
+        return array_map(
+            static fn (\Milpa\AppRuntime\Agent\Skill\Skill $skill): array => [
                 'name' => $skill->name,
                 'description' => $skill->description,
                 'model_invocable' => $skill->modelInvocable,
                 'user_invocable' => $skill->userInvocable,
-            ];
-        }
-
-        return $out;
+            ],
+            (new \Milpa\AppRuntime\Agent\Skill\SkillRegistry($kernel->root()))->all(),
+        );
     }
 
     /**
@@ -816,11 +811,8 @@ final class DesktopData
      */
     public function roles(): array
     {
-        if (!class_exists(\Milpa\AppRuntime\Agent\Role\RoleRegistry::class)) {
-            return [];
-        }
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
-        if (!$kernel instanceof Kernel) {
+        $kernel = $this->kernel(\Milpa\AppRuntime\Agent\Role\RoleRegistry::class);
+        if ($kernel === null) {
             return [];
         }
 
@@ -853,24 +845,17 @@ final class DesktopData
      */
     public function declaredScreens(): array
     {
-        if (!class_exists(\Milpa\AppRuntime\Web\ScreenStore::class)) {
-            return [];
-        }
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
-        if (!$kernel instanceof Kernel) {
+        $kernel = $this->kernel(\Milpa\AppRuntime\Web\ScreenStore::class);
+        if ($kernel === null) {
             return [];
         }
         $config = $this->container->has(Config::class) ? $this->container->get(Config::class) : null;
         $live = $config instanceof Config && is_array($config->get('live')) ? $config->get('live') : [];
 
-        $out = [];
-        foreach (\Milpa\AppRuntime\Web\ScreenStore::fromConfig($live, $kernel->root())->catalogue() as $row) {
-            // Same as above: `ScreenStore::catalogue()` declares these three as strings, so casting
-            // them «just in case» was distrust of a contract this file consumes on purpose.
-            $out[] = ['name' => $row['name'], 'type' => $row['type'], 'served_at' => $row['servedAt']];
-        }
-
-        return $out;
+        return array_map(
+            static fn (array $row): array => ['name' => $row['name'], 'type' => $row['type'], 'served_at' => $row['servedAt']],
+            \Milpa\AppRuntime\Web\ScreenStore::fromConfig($live, $kernel->root())->catalogue(),
+        );
     }
 
     /** A booted draft service owns review; older hosts keep their active-screen preview. */
@@ -1088,9 +1073,9 @@ final class DesktopData
      */
     public function running(string $id): ?bool
     {
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
+        $kernel = $this->kernel();
         $held = [self::$runLease, 'held'];
-        if ($id === '' || !$kernel instanceof Kernel || !\is_callable($held)) {
+        if ($id === '' || $kernel === null || !\is_callable($held)) {
             return null;
         }
 
@@ -1170,14 +1155,11 @@ final class DesktopData
      * The house's closure verdict on the current session's last leg, or `null` when it recorded none — or a
      * later request reopened the work (greenhouse decisions/0509 §7).
      *
-     * @return array{verified: bool, reasons: list<string>, scope: string, seq: int}|null
+     * @return Verdict|null
      */
     public function closure(): ?array
     {
-        $record = $this->session($this->currentSessionId());
-        $closure = $record['closure'] ?? null;
-
-        return \is_array($closure) ? $closure : null;
+        return $this->session($this->currentSessionId())['closure'] ?? null;
     }
 
     /**
@@ -1285,12 +1267,12 @@ final class DesktopData
      *
      * @return array{
      *     capabilities: list<array{name: string, version: string, type: string, author: string}>,
-     *     model: array{model: string, endpoint: string},
+     *     model: array{model: ?string, endpoint: ?string, model_from: string, endpoint_from: string},
      *     settings: array<string, mixed>,
      *     sessions: list<array{id: string, goal: string, state: string}>,
      *     counters: array{turns: int, steps: int, tokens: int, tool_calls: int, state: string},
      *     context: array{tokens: int, window: int, used_pct: int, free: int},
-     *     work: list<array{title: string, status: string, origin: string}>,
+     *     work: list<array{title: string, status: string, origin: string, draggable: bool}>,
      *     audit: list<array{seq: int, type: string, data: string}>
      * }
      */

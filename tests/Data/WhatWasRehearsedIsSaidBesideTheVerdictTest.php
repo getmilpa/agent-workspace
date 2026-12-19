@@ -86,6 +86,27 @@ final class WhatWasRehearsedIsSaidBesideTheVerdictTest extends TestCase
         self::assertSame(['kind' => 'closure', 'verified' => true, 'reasons' => [], 'scope' => 'house_observation', 'rehearsed' => self::REHEARSED], $rows[2]);
     }
 
+    public function testTheTwoViewsAgreeOnReasonsAndKeepTheirOwnScopeAndPosition(): void
+    {
+        $leg = $this->leg([
+            'verified' => 1,
+            'reasons' => ['', 'first', false, '0', null, 'last'],
+            'scope' => '  recorded_work  ',
+            'rehearsed' => self::REHEARSED,
+        ]);
+        $data = $this->data($leg);
+        $verdict = ['verified' => false, 'reasons' => ['first', '0', 'last']];
+
+        self::assertSame(
+            $verdict + ['scope' => 'recorded_work', 'seq' => 4, 'rehearsed' => self::REHEARSED],
+            $data->session('s')['closure'],
+        );
+        self::assertSame(
+            ['kind' => 'closure'] + $verdict + ['scope' => '  recorded_work  ', 'rehearsed' => self::REHEARSED],
+            $data->transcript('s')[2],
+        );
+    }
+
     public function testAVerdictThatSaysNothingOfItCarriesNothingOfIt(): void
     {
         $leg = $this->leg(self::VERIFIED);
