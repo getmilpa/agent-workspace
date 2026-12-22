@@ -145,6 +145,31 @@ final class LedgerSessionTest extends TestCase
         unlink($file);
     }
 
+    public function testActivityMatchesJsonAtEveryBoundaryAndOnlyAllocatesThePreview(): void
+    {
+        $payloads = [
+            [], ['nested' => [null, true, false, 0, -0.0, 1.0, 1.2e-17]],
+            [0 => 'first', 1 => str_repeat('苗', 170), 'name' => 'not a list'],
+            [str_repeat('界', 192) => 'value'], ['1' => ["\0" => "\t/\r\\\"\n\u{2028}\u{2029}"]],
+            ['window' => array_fill(0, 200, ['id' => 1, 'message' => '🙂'])],
+        ];
+        foreach (range(120, 170) as $length) {
+            $payloads[] = ['messages' => [['body' => str_repeat('🌱', $length) . "\n\""]]];
+        }
+        foreach ($payloads as $payload) {
+            $json = json_encode($payload, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE);
+            $activity = LedgerSession::fold('preview', self::rows('preview', [['session.model_called', $payload]]))['activity'];
+            self::assertSame(mb_strlen($json) > 160 ? mb_substr($json, 0, 157) . '…' : $json, $activity[0]['data']);
+        }
+        $rows = self::rows('preview', [['session.model_called', ['messages' => [str_repeat('a', 4 * 1024 * 1024)]]]]);
+        memory_reset_peak_usage();
+        $start = memory_get_usage();
+        $session = LedgerSession::fold('preview', $rows);
+        $extra = memory_get_peak_usage() - $start;
+        self::assertStringEndsWith('…', $session['activity'][0]['data']);
+        self::assertLessThan(512 * 1024, $extra);
+    }
+
     public function testActivityUsesTheOriginalModelInputAtTheUnicodePreviewBoundary(): void
     {
         $short = ['messages' => [['role' => 'user', 'content' => '¿café/🌱?']], 'window' => ['東京']];
@@ -201,6 +226,46 @@ final class LedgerSessionTest extends TestCase
             self::assertCount(96, $session['activity']);
             self::assertSame([], $thread);
             self::assertLessThan(filesize($file) / 2, $extra, 'Neither reader needs the entire ledger in memory.');
+        } finally {
+            unlink($file);
+        }
+    }
+
+    public function testNestedActivityAndDecisionRowsUseTheOriginalDataInSequenceOrder(): void
+    {
+        $inputs = [
+            ['window' => [['text' => str_repeat("Ñ \"🤝\\\n/", 90)], '界']],
+            ['messages' => [[0, -0.0, 1, 1.0, true, false, null, '001', ["\u{2028}" => '/']]]],
+            ['k' => [1 => 'one', 0 => 'zero'], 'mixed' => [[], ['x' => '🌱']]],
+            [str_repeat('ñ/', 200) => 'after the cut'],
+        ];
+        $rows = self::rows('open', [
+            ...array_map(static fn (array $p): array => ['session.model_called', $p], $inputs),
+            ['session.question_asked', ['question' => 'Ready?', 'id' => 'q', 'why' => 'reason', 'options' => [false, '0', '', 'sí']]],
+            ['session.question_answered', ['id' => 'q', 'answer' => 'sí', 'by' => ['id' => 'owner']]],
+            ['session.compacted', ['through' => 5, 'summary' => '🌱']],
+            ['session.turn', ['content' => '  after  ']],
+        ]);
+        $file = tempnam(sys_get_temp_dir(), 'ledger-');
+        try {
+            $bytes = implode("\r\n", array_map(static fn (array $row): string => json_encode(
+                $row,
+                \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION,
+            ), array_reverse($rows)));
+            file_put_contents($file, $bytes);
+            $desktop = new DesktopData(new DIContainer(), ledgerPath: $file);
+            $activity = $desktop->session('open')['activity'];
+            foreach ($inputs as $index => $input) {
+                $json = json_encode($input, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR);
+                self::assertSame(mb_strlen($json) > 160 ? mb_substr($json, 0, 157) . '…' : $json, $activity[$index]['data']);
+            }
+            self::assertSame([
+                ['kind' => 'question', 'text' => 'Ready?', 'id' => 'q', 'reason' => '', 'why' => 'reason', 'options' => ['0', 'sí']],
+                ['kind' => 'answered', 'id' => 'q', 'answer' => 'sí', 'by' => 'owner'],
+                ['kind' => 'compacted', 'through' => 5, 'summary' => '🌱'],
+                ['kind' => 'user', 'text' => '  after  '],
+            ], $desktop->transcript('open'));
+            self::assertSame($bytes, file_get_contents($file));
         } finally {
             unlink($file);
         }

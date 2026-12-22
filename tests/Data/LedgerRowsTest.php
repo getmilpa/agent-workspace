@@ -95,7 +95,7 @@ final class LedgerRowsTest extends TestCase
         }
     }
 
-    public function testTheSharedLockLivesExactlyAsLongAsTheActiveIterator(): void
+    public function testAnActiveIteratorReleasesTheLockAndIgnoresTheAppendedSuffix(): void
     {
         file_put_contents($this->path, '{"stream_id":"agent-session:lock","seq":1}');
         $handle = fopen($this->path, 'r+');
@@ -104,11 +104,56 @@ final class LedgerRowsTest extends TestCase
             self::assertSame('lock', $rows->key());
             self::assertTrue(flock($handle, LOCK_SH | LOCK_NB));
             flock($handle, LOCK_UN);
-            self::assertFalse(flock($handle, LOCK_EX | LOCK_NB));
-            unset($rows);
+            $start = hrtime(true);
+            self::assertTrue(flock($handle, LOCK_EX | LOCK_NB));
+            self::assertLessThan(10_000_000, hrtime(true) - $start);
+            fseek($handle, 0, \SEEK_END);
+            fwrite($handle, "\n" . '{"stream_id":"agent-session:lock","seq":2}' . "\n");
+            fflush($handle);
+            flock($handle, LOCK_UN);
+            $rows->next();
+            self::assertFalse($rows->valid());
+            self::assertSame([1, 2], array_column(iterator_to_array(LedgerRows::events($this->path), false), 'seq'));
             self::assertTrue(flock($handle, LOCK_EX | LOCK_NB));
         } finally {
             fclose($handle);
+        }
+    }
+
+    public function testClosingAnIteratorEarlyReleasesItsHandle(): void
+    {
+        file_put_contents($this->path, '{"stream_id":"agent-session:one","seq":1}');
+        $rows = LedgerRows::events($this->path);
+        self::assertSame('one', $rows->key());
+        unset($rows);
+        $writer = fopen($this->path, 'r+');
+        self::assertTrue(flock($writer, LOCK_EX | LOCK_NB));
+        fclose($writer);
+    }
+
+    public function testAChangedPrefixCannotBecomeACompletedFold(): void
+    {
+        $first = '{"stream_id":"agent-session:one","seq":1}' . "\n";
+        $bytes = $first . '{"stream_id":"agent-session:two","seq":2}';
+        foreach (['shorter', 'overwritten', 'replaced'] as $change) {
+            file_put_contents($this->path, $bytes);
+            $rows = LedgerRows::events($this->path);
+            self::assertSame('one', $rows->key());
+            if ($change === 'replaced') {
+                file_put_contents($this->path . '.new', $bytes);
+                rename($this->path . '.new', $this->path);
+            } else {
+                file_put_contents($this->path, $change === 'shorter' ? $first : str_replace('one', 'new', $bytes));
+            }
+            try {
+                while ($rows->valid()) {
+                    $rows->next();
+                }
+                self::fail('Accepted a changed snapshot: ' . $change);
+            } catch (\RuntimeException $error) {
+                self::assertStringContainsString('ledger', $error->getMessage());
+            }
+            self::assertSame($change === 'shorter' ? 1 : 2, iterator_count(LedgerRows::events($this->path)));
         }
     }
 

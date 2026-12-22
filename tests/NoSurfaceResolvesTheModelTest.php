@@ -16,6 +16,7 @@ namespace Milpa\AgentWorkspace\Tests;
 
 use Milpa\AgentWorkspace\I18n\Catalog;
 use Milpa\AgentWorkspace\Live\ComposerBar;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -57,8 +58,9 @@ final class NoSurfaceResolvesTheModelTest extends TestCase
     }
 
     /**
-     * @dataProvider surfaces
+     * Each surface delegates to the same configured authority.
      */
+    #[DataProvider('surfaces')]
     public function testNoSurfaceCarriesAModelNameOrAHost(string $file): void
     {
         $code = self::withoutComments((string) file_get_contents(\dirname(__DIR__) . '/' . $file));

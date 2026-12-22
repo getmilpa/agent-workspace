@@ -47,7 +47,7 @@ namespace Milpa\AgentWorkspace\Data;
  *     activity: list<array{seq: int, type: string, data: string}>, started_by: ?string,
  *     question: ?string, sequence: ?string, ended: bool
  * }
- * @phpstan-type Entry array{seq: int, type: string, data: string, payload: array<string, mixed>}
+ * @phpstan-type Entry array{stream_id: string, recorded_at: ?string, seq: int, type: string, data: string, payload: array<string, mixed>}
  */
 final class LedgerSession
 {
@@ -94,18 +94,7 @@ final class LedgerSession
      */
     public static function all(string $file): array
     {
-        $streams = [];
-        foreach (self::project(LedgerRows::events($file)) as $id => $entry) {
-            $streams[$id][] = $entry;
-        }
-
-        $out = [];
-        foreach ($streams as $id => $rows) {
-            usort($rows, static fn (array $a, array $b): int => $a['seq'] <=> $b['seq']);
-            $out[$id] = self::reduce((string) $id, $rows);
-        }
-
-        return $out;
+        return (new DesktopLedger($file))->summaries;
     }
 
     /**
@@ -124,19 +113,23 @@ final class LedgerSession
      * Compute the exact activity text before discarding the model input. Even a short message or a
      * nested window can occur in the first 160 characters. The fold counts the call by its event type.
      *
+     * @internal
+     *
      * @template TKey of array-key
      *
      * @param iterable<TKey, array<string, mixed>> $events
      *
      * @return \Generator<TKey, Entry>
      */
-    private static function project(iterable $events): \Generator
+    public static function project(iterable $events): \Generator
     {
         foreach ($events as $key => $event) {
             $type = (string) ($event['type'] ?? '');
             $payload = \is_array($event['payload'] ?? null) ? $event['payload'] : [];
 
             yield $key => [
+                'stream_id' => \is_string($event['stream_id'] ?? null) ? $event['stream_id'] : '',
+                'recorded_at' => \is_string($event['recorded_at'] ?? null) ? $event['recorded_at'] : null,
                 'seq' => (int) ($event['seq'] ?? 0),
                 'type' => $type,
                 'data' => self::brief($payload),
@@ -146,11 +139,15 @@ final class LedgerSession
     }
 
     /**
+     * Reduce a sorted projection made by this class, never a caller-supplied preview.
+     *
+     * @internal
+     *
      * @param iterable<Entry> $entries
      *
      * @return Summary
      */
-    private static function reduce(string $id, iterable $entries): array
+    public static function reduce(string $id, iterable $entries): array
     {
         $session = new self();
         foreach ($entries as $entry) {
@@ -334,9 +331,48 @@ final class LedgerSession
      */
     private static function brief(array $payload): string
     {
-        $json = json_encode($payload, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE) ?: '{}';
+        $json = '';
+        foreach (self::tokens($payload) as $token) {
+            if ($token === false) {
+                return '{}';
+            }
+            $json .= $token;
+            if (mb_strlen($json) > 160) {
+                return mb_substr($json, 0, 157) . '…';
+            }
+        }
 
-        return mb_strlen($json) > 160 ? mb_substr($json, 0, 157) . '…' : $json;
+        return $json;
+    }
+
+    /**
+     * Stop at the first token crossing the preview boundary. A JSON escape can
+     * expand a character but never shorten it. Preserve PHP's list/object choice
+     * before taking a prefix, including numeric keys in a non-list object.
+     *
+     * @return \Generator<int, string|false>
+     */
+    private static function tokens(mixed $value): \Generator
+    {
+        if (!\is_array($value)) {
+            yield json_encode(\is_string($value) ? mb_substr($value, 0, 161) : $value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE);
+
+            return;
+        }
+
+        $list = array_is_list($value);
+        yield $list ? '[' : '{';
+        foreach ($value as $key => $item) {
+            if ($key !== array_key_first($value)) {
+                yield ',';
+            }
+            if (!$list) {
+                yield from self::tokens((string) $key);
+                yield ':';
+            }
+            yield from self::tokens($item);
+        }
+        yield $list ? ']' : '}';
     }
 
     private static function str(mixed $value): string
