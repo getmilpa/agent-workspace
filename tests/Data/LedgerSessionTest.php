@@ -206,6 +206,46 @@ final class LedgerSessionTest extends TestCase
         }
     }
 
+    public function testNestedActivityAndDecisionRowsUseTheOriginalDataInSequenceOrder(): void
+    {
+        $inputs = [
+            ['window' => [['text' => str_repeat("Ñ \"🤝\\\n/", 90)], '界']],
+            ['messages' => [[0, -0.0, 1, 1.0, true, false, null, '001', ["\u{2028}" => '/']]]],
+            ['k' => [1 => 'one', 0 => 'zero'], 'mixed' => [[], ['x' => '🌱']]],
+            [str_repeat('ñ/', 200) => 'after the cut'],
+        ];
+        $rows = self::rows('open', [
+            ...array_map(static fn (array $p): array => ['session.model_called', $p], $inputs),
+            ['session.question_asked', ['question' => 'Ready?', 'id' => 'q', 'why' => 'reason', 'options' => [false, '0', '', 'sí']]],
+            ['session.question_answered', ['id' => 'q', 'answer' => 'sí', 'by' => ['id' => 'owner']]],
+            ['session.compacted', ['through' => 5, 'summary' => '🌱']],
+            ['session.turn', ['content' => '  after  ']],
+        ]);
+        $file = tempnam(sys_get_temp_dir(), 'ledger-');
+        try {
+            $bytes = implode("\r\n", array_map(static fn (array $row): string => json_encode(
+                $row,
+                \JSON_THROW_ON_ERROR | \JSON_PRESERVE_ZERO_FRACTION,
+            ), array_reverse($rows)));
+            file_put_contents($file, $bytes);
+            $desktop = new DesktopData(new DIContainer(), ledgerPath: $file);
+            $activity = $desktop->session('open')['activity'];
+            foreach ($inputs as $index => $input) {
+                $json = json_encode($input, \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR);
+                self::assertSame(mb_strlen($json) > 160 ? mb_substr($json, 0, 157) . '…' : $json, $activity[$index]['data']);
+            }
+            self::assertSame([
+                ['kind' => 'question', 'text' => 'Ready?', 'id' => 'q', 'reason' => '', 'why' => 'reason', 'options' => ['0', 'sí']],
+                ['kind' => 'answered', 'id' => 'q', 'answer' => 'sí', 'by' => 'owner'],
+                ['kind' => 'compacted', 'through' => 5, 'summary' => '🌱'],
+                ['kind' => 'user', 'text' => '  after  '],
+            ], $desktop->transcript('open'));
+            self::assertSame($bytes, file_get_contents($file));
+        } finally {
+            unlink($file);
+        }
+    }
+
     public function testTheBoardAndThreadKeepStableOrderAndExactSessionIds(): void
     {
         $rows = self::rows('7', [

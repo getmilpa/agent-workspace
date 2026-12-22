@@ -23,6 +23,7 @@ final readonly class DeliveryEvidence
     public function __construct(private string $root, private DIContainerInterface $container)
     {
     }
+
     /**
      * Sample one trusted server-selected session; callers supply their authenticated context.
      *
@@ -30,12 +31,10 @@ final readonly class DeliveryEvidence
      */
     public function read(string $session): array
     {
-        if (!class_exists(DeliveryScope::class) || !class_exists(AcceptanceEvidence::class) || !class_exists(\Milpa\Agent\SessionStore::class)) {
-            return ['session' => $session, 'termination' => null, 'meaning' => 'sampled_observation_not_a_lock_or_approval',
-                'state' => 'unavailable', 'declaration' => null, 'report' => null];
-        }
-        $ops = new AgentOperations($this->container);
-        $store = $ops->sessionStore();
+        $ops = class_exists(DeliveryScope::class) && class_exists(AcceptanceEvidence::class) && class_exists(\Milpa\Agent\SessionStore::class)
+            ? new AgentOperations($this->container)
+            : null;
+        $store = $ops?->sessionStore();
         if ($store === null) {
             return ['session' => $session, 'termination' => null, 'meaning' => 'sampled_observation_not_a_lock_or_approval',
                 'state' => 'unavailable', 'declaration' => null, 'report' => null];
@@ -45,27 +44,16 @@ final readonly class DeliveryEvidence
         $supportsExpectation = class_exists(DeliveryExpectation::class);
         $expectation = $supportsExpectation ? DeliveryExpectation::read($events, $session) : null;
         $ends = array_values(array_filter($events, static fn ($e) => $e->type === 'session.run_terminated'));
-        $last = $ends === [] ? null : $ends[array_key_last($ends)]->payload;
-        $base = ['session' => $session, 'termination' => $last, 'meaning' => 'sampled_observation_not_a_lock_or_approval',
+        $base = [
+            'session' => $session,
+            'termination' => $ends[\count($ends) - 1]->payload ?? null,
+            'meaning' => 'sampled_observation_not_a_lock_or_approval',
             'expectation' => $expectation,
             // Offer the initial form conservatively. The SDK still adjudicates every submission.
             'canDeclareExpectation' => $supportsExpectation && $events === [],
-            'candidateSelection' => null];
+            'candidateSelection' => $declaration === null && $expectation !== null ? $this->candidate($events, $session) : null,
+        ];
         if ($declaration === null) {
-            if ($expectation !== null) {
-                // Only the latest native edit candidate is offered; the SDK verifies its physical state.
-                foreach (array_reverse($events) as $event) {
-                    if ($event->type !== 'session.trial_run_recorded' || ($event->payload['operation'] ?? null) !== 'edit') {
-                        continue;
-                    }
-                    try {
-                        $base['candidateSelection'] = DeliveryScope::forCandidate($this->root, $events, $session, $event->payload['workspace']);
-                    } catch (\InvalidArgumentException) {
-                        // A missing, stale or unpromoted candidate offers no selection.
-                    }
-                    break;
-                }
-            }
             return $base + ['state' => $expectation === null ? 'scope_missing' : 'awaiting_candidate', 'declaration' => null, 'report' => null];
         }
         $scope = $declaration['scope'];
@@ -96,5 +84,28 @@ final readonly class DeliveryEvidence
         return $base + ['state' => 'observed', 'declaration' => $declaration,
             'evidence' => $before, 'review' => $review,
             'report' => FactualReport::fromSamples($before, $review, $after)];
+    }
+
+    /**
+     * Offer only the latest native edit candidate. The SDK verifies its physical state.
+     *
+     * @param list<\Milpa\EventStore\Event> $events
+     *
+     * @return array<string, mixed>|null
+     */
+    private function candidate(array $events, string $session): ?array
+    {
+        foreach (array_reverse($events) as $event) {
+            if ($event->type === 'session.trial_run_recorded' && ($event->payload['operation'] ?? null) === 'edit') {
+                try {
+                    return DeliveryScope::forCandidate($this->root, $events, $session, $event->payload['workspace']);
+                } catch (\InvalidArgumentException) {
+                    // A stale candidate must not make an earlier edit selectable.
+                    return null;
+                }
+            }
+        }
+
+        return null;
     }
 }
