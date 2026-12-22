@@ -334,9 +334,48 @@ final class LedgerSession
      */
     private static function brief(array $payload): string
     {
-        $json = json_encode($payload, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE) ?: '{}';
+        $json = '';
+        foreach (self::tokens($payload) as $token) {
+            if ($token === false) {
+                return '{}';
+            }
+            $json .= $token;
+            if (mb_strlen($json) > 160) {
+                return mb_substr($json, 0, 157) . '…';
+            }
+        }
 
-        return mb_strlen($json) > 160 ? mb_substr($json, 0, 157) . '…' : $json;
+        return $json;
+    }
+
+    /**
+     * Stop at the first token crossing the preview boundary. A JSON escape can
+     * expand a character but never shorten it. Preserve PHP's list/object choice
+     * before taking a prefix, including numeric keys in a non-list object.
+     *
+     * @return \Generator<int, string|false>
+     */
+    private static function tokens(mixed $value): \Generator
+    {
+        if (!\is_array($value)) {
+            yield json_encode(\is_string($value) ? mb_substr($value, 0, 161) : $value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE);
+
+            return;
+        }
+
+        $list = array_is_list($value);
+        yield $list ? '[' : '{';
+        foreach ($value as $key => $item) {
+            if ($key !== array_key_first($value)) {
+                yield ',';
+            }
+            if (!$list) {
+                yield from self::tokens((string) $key);
+                yield ':';
+            }
+            yield from self::tokens($item);
+        }
+        yield $list ? ']' : '}';
     }
 
     private static function str(mixed $value): string

@@ -145,6 +145,31 @@ final class LedgerSessionTest extends TestCase
         unlink($file);
     }
 
+    public function testActivityMatchesJsonAtEveryBoundaryAndOnlyAllocatesThePreview(): void
+    {
+        $payloads = [
+            [], ['nested' => [null, true, false, 0, -0.0, 1.0, 1.2e-17]],
+            [0 => 'first', 1 => str_repeat('苗', 170), 'name' => 'not a list'],
+            [str_repeat('界', 192) => 'value'], ['1' => ["\0" => "\t/\r\\\"\n\u{2028}\u{2029}"]],
+            ['window' => array_fill(0, 200, ['id' => 1, 'message' => '🙂'])],
+        ];
+        foreach (range(120, 170) as $length) {
+            $payloads[] = ['messages' => [['body' => str_repeat('🌱', $length) . "\n\""]]];
+        }
+        foreach ($payloads as $payload) {
+            $json = json_encode($payload, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE);
+            $activity = LedgerSession::fold('preview', self::rows('preview', [['session.model_called', $payload]]))['activity'];
+            self::assertSame(mb_strlen($json) > 160 ? mb_substr($json, 0, 157) . '…' : $json, $activity[0]['data']);
+        }
+        $rows = self::rows('preview', [['session.model_called', ['messages' => [str_repeat('a', 4 * 1024 * 1024)]]]]);
+        memory_reset_peak_usage();
+        $start = memory_get_usage();
+        $session = LedgerSession::fold('preview', $rows);
+        $extra = memory_get_peak_usage() - $start;
+        self::assertStringEndsWith('…', $session['activity'][0]['data']);
+        self::assertLessThan(512 * 1024, $extra);
+    }
+
     public function testActivityUsesTheOriginalModelInputAtTheUnicodePreviewBoundary(): void
     {
         $short = ['messages' => [['role' => 'user', 'content' => '¿café/🌱?']], 'window' => ['東京']];
