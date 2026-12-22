@@ -67,6 +67,53 @@ final class DesktopDataTest extends TestCase
         }
     }
 
+    public function testOnlyAPausedSequenceCarriesItsOwnPendingQuestion(): void
+    {
+        $root = sys_get_temp_dir() . '/milpa-parked-' . bin2hex(random_bytes(8));
+        mkdir($root . '/var', 0700, true);
+        mkdir($root . '/config');
+        $file = $root . '/var/agent-sessions.jsonl';
+        file_put_contents($root . '/config/sequences.php', <<<'PHP'
+            <?php
+            return ['ship' => [['op' => 'review'], ['op' => 'publish']], 'audit' => [['op' => 'check']]];
+            PHP);
+        try {
+            $kernel = Kernel::boot(['root' => $root, 'plugins' => []]);
+            $kernel->container()->registerService(Kernel::class, $kernel);
+            $desktop = new DesktopData($kernel->container(), ledgerPath: $root . '/other.jsonl');
+            $store = new \Milpa\Agent\SessionStore(\Milpa\Agent\SessionFile::open($file, writeV2: true));
+            $store->start('sequence:ship', 'Release');
+            $store->ask('sequence:ship', new \Milpa\Agent\PendingQuestion('approve', 'Publish?', why: '{"operation":"publish"}'));
+            $store->recordSequencePaused('sequence:ship', new \Milpa\Agent\PausedSequence('ship', 'digest', [], 0));
+            $store->start('sequence:audit', 'Audit');
+            $store->recordSequencePaused('sequence:audit', new \Milpa\Agent\PausedSequence('audit', 'digest', [], 0));
+            $before = file_get_contents($file);
+            self::assertSame([], $desktop->ledgerSessions());
+            self::assertSame('approve', $desktop->pendingDecisions()[0]['question_id']);
+            self::assertSame([
+                ['name' => 'ship', 'steps' => ['review', 'publish'], 'session' => 'sequence:ship',
+                    'paused' => true, 'pending_operation' => 'publish', 'pending_question_id' => 'approve'],
+                ['name' => 'audit', 'steps' => ['check'], 'session' => 'sequence:audit',
+                    'paused' => true, 'pending_operation' => '', 'pending_question_id' => ''],
+            ], $desktop->declaredSequences());
+            self::assertSame($before, file_get_contents($file));
+            $store->recordSequenceResumed('sequence:ship', 'ship');
+            $resumed = $desktop->declaredSequences()[0];
+            self::assertFalse($resumed['paused']);
+            self::assertSame('', $resumed['pending_operation']);
+            self::assertSame('', $resumed['pending_question_id']);
+            self::assertSame('approve', $desktop->pendingDecisions()[0]['question_id']);
+        } finally {
+            if (is_file($file)) {
+                unlink($file);
+            }
+            unlink($root . '/config/sequences.php');
+            rmdir($root . '/var');
+            rmdir($root . '/config');
+            rmdir($root);
+        }
+    }
+
     public function testPendingDecisionsUseTheKernelLedgerEvenWithASeparateTranscript(): void
     {
         $root = sys_get_temp_dir() . '/milpa-decisions-' . bin2hex(random_bytes(8));

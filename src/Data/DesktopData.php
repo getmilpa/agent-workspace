@@ -203,8 +203,13 @@ final class DesktopData
     }
 
     /** Use the agent's read policy where available. Older installations expose only the event store. */
-    private static function sessionsAt(string $file): \Milpa\Agent\SessionStore
+    private static function sessionsAt(?string $file): ?\Milpa\Agent\SessionStore
     {
+        if ($file === null || !is_file($file)
+            || !class_exists(\Milpa\Agent\SessionStore::class) || !class_exists(\Milpa\EventStore\FileEventStore::class)) {
+            return null;
+        }
+
         return new \Milpa\Agent\SessionStore(
             class_exists(\Milpa\Agent\SessionFile::class)
                 ? \Milpa\Agent\SessionFile::open($file)
@@ -213,14 +218,9 @@ final class DesktopData
     }
 
     /** The inbox and token budget belong to the booted kernel, even when a different transcript is open. */
-    private function kernelSessions(?string $file = null): ?\Milpa\Agent\SessionStore
+    private function kernelSessions(): ?\Milpa\Agent\SessionStore
     {
-        if (!class_exists(\Milpa\Agent\SessionStore::class) || !class_exists(\Milpa\EventStore\FileEventStore::class)) {
-            return null;
-        }
-        $file ??= $this->kernelLedger();
-
-        return $file !== null && is_file($file) ? self::sessionsAt($file) : null;
+        return self::sessionsAt($this->kernelLedger());
     }
 
     /** The ledger the agent writes: the one handed to the constructor, else the booted app's `var/agent-sessions.jsonl`. */
@@ -254,13 +254,8 @@ final class DesktopData
      */
     public function capabilities(): array
     {
-        $kernel = $this->kernel();
-        if ($kernel === null) {
-            return [];
-        }
-
         $out = [];
-        foreach ($kernel->plugins() as $plugin) {
+        foreach ($this->kernel()?->plugins() ?? [] as $plugin) {
             // A plugin the kernel booted always declares #[PluginMetadata]; iterating (0 or 1) needs no guard.
             foreach ((new \ReflectionClass($plugin))->getAttributes(PluginMetadata::class) as $attribute) {
                 $meta = $attribute->newInstance();
@@ -400,11 +395,8 @@ final class DesktopData
     private function doorOf(string $operation, string $principal, array $holds): ?array
     {
         $offered = PanelDoorController::offered($this->container, $operation);
-        if ($offered === null) {
-            return null;
-        }
 
-        return [
+        return $offered === null ? null : [
             'may' => $offered->scopes === [] || \Milpa\ToolRuntime\Contracts\ToolContext::web($principal, $holds)->hasAnyScope($offered->scopes),
             'needs' => $offered->scopes,
         ];
@@ -427,7 +419,7 @@ final class DesktopData
      *
      * @return list<array{session: string, goal: string, question: string, operation: string, reason: string, sequence: string, question_id: string, lands?: list<array{path: string, status: string}>, digest?: string}>
      *
-     * @codeCoverageIgnore reads through to the agent SessionStore; exercised by integration on a booted app
+     * @see \Milpa\Agent\SessionStore for the authoritative fold
      *                     (greenhouse evidence/0509), not by the standalone unit suite
      */
     public function pendingDecisions(): array
@@ -457,14 +449,11 @@ final class DesktopData
     private function frontier(): ?\Milpa\AppRuntime\Agent\SeatFrontier
     {
         $class = self::$frontier;
-        if (!class_exists($class) || !class_exists(\Milpa\Agent\SessionStore::class) || !class_exists(\Milpa\EventStore\FileEventStore::class)) {
-            return null;
-        }
-        $kernel = $this->kernel();
-        $file = $this->ledgerFile();
+        $kernel = $this->kernel($class);
+        $sessions = $kernel === null ? null : self::sessionsAt($this->ledgerFile());
 
-        return $kernel !== null && $file !== null && is_file($file)
-            ? $class::forRoot($kernel->root(), self::sessionsAt($file), self::built($kernel))
+        return $sessions !== null
+            ? $class::forRoot($kernel->root(), $sessions, self::built($kernel))
             : null;
     }
 
@@ -493,10 +482,7 @@ final class DesktopData
     {
         // Named as a string: milpa/app-runtime is where the relation lives and this package does not require it.
         $class = 'Milpa\\AppRuntime\\Identity\\ResidentSeat';
-        if ($principal === '' || !class_exists($class)) {
-            return [];
-        }
-        $kernel = $this->kernel();
+        $kernel = $principal === '' ? null : $this->kernel($class);
         if ($kernel === null) {
             return [];
         }
@@ -535,9 +521,7 @@ final class DesktopData
      *
      * @return list<array{name: string, steps: list<string>, session: string, paused: bool, pending_operation: string, pending_question_id: string}>
      *
-     * @codeCoverageIgnore reads through to app-runtime's DeclaredSequences and the agent SessionStore;
-     *                     exercised by integration on a booted app (greenhouse evidence/0561), not by the
-     *                     standalone unit suite
+     * @see PendingDecision::inbox() for the corresponding native question
      */
     public function declaredSequences(): array
     {
@@ -549,29 +533,22 @@ final class DesktopData
 
         // Which sessions are parked on a sequence, and at which operation — read from the same ledger the
         // inbox reads. A session id here is the one `sequence:run` derives: `sequence:<name>`.
-        $parked = [];
-        $file = $kernel->root() . '/var/agent-sessions.jsonl';
-        foreach ($this->kernelSessions($file)?->loadAll() ?? [] as $session) {
-            if ($session->pausedSequence !== null) {
-                $parked[$session->id] = $session->question;
-            }
-        }
+        $sessions = $this->kernelSessions()?->loadAll() ?? [];
 
-        $rows = [];
-        foreach ($declared->names() as $name) {
-            $steps = array_column($declared->stepsOf($name) ?? [], 'operation');
+        return array_map(static function (string $name) use ($declared, $sessions): array {
             $sessionId = 'sequence:' . $name;
-            $rows[] = [
-                'name' => $name,
-                'steps' => $steps,
-                'session' => $sessionId,
-                'paused' => \array_key_exists($sessionId, $parked),
-                'pending_operation' => PendingDecision::claim($parked[$sessionId]->why ?? null)['operation'],
-                'pending_question_id' => $parked[$sessionId]->id ?? '',
-            ];
-        }
+            $paused = isset($sessions[$sessionId]->pausedSequence);
+            $question = $paused ? $sessions[$sessionId]->question : null;
 
-        return $rows;
+            return [
+                'name' => $name,
+                'steps' => array_column($declared->stepsOf($name) ?? [], 'operation'),
+                'session' => $sessionId,
+                'paused' => $paused,
+                'pending_operation' => PendingDecision::claim($question->why ?? null)['operation'],
+                'pending_question_id' => $question->id ?? '',
+            ];
+        }, $declared->names());
     }
 
     /**
@@ -648,14 +625,12 @@ final class DesktopData
      */
     public static function commandsFor(array $skills): array
     {
-        $out = self::houseCommands();
-        $taken = array_column($out, 'name');
+        $commands = array_column(self::houseCommands(), null, 'name');
         foreach ($skills as $skill) {
-            if (!$skill['user_invocable'] || preg_match('/^[a-z0-9-]+$/', $skill['name']) !== 1 || \in_array($skill['name'], $taken, true)) {
+            if (!$skill['user_invocable'] || preg_match('/^[a-z0-9-]+$/', $skill['name']) !== 1 || isset($commands[$skill['name']])) {
                 continue;
             }
-            $taken[] = $skill['name'];
-            $out[] = [
+            $commands[$skill['name']] = [
                 'name' => $skill['name'],
                 'kind' => 'skill',
                 'description' => $skill['description'],
@@ -664,7 +639,7 @@ final class DesktopData
             ];
         }
 
-        return $out;
+        return array_values($commands);
     }
 
     /**
@@ -718,12 +693,9 @@ final class DesktopData
         if ($kernel === null) {
             return [];
         }
-        $config = $this->container->has(Config::class) ? $this->container->get(Config::class) : null;
-        $live = $config instanceof Config && is_array($config->get('live')) ? $config->get('live') : [];
-
         return array_map(
             static fn (array $row): array => ['name' => $row['name'], 'type' => $row['type'], 'served_at' => $row['servedAt']],
-            \Milpa\AppRuntime\Web\ScreenStore::fromConfig($live, $kernel->root())->catalogue(),
+            \Milpa\AppRuntime\Web\ScreenStore::fromConfig($this->liveConfig(), $kernel->root())->catalogue(),
         );
     }
 
@@ -736,11 +708,25 @@ final class DesktopData
     /** The route the live wire is mounted on (config `live.route`, default `/live`) — the Preview iframe's base. */
     public function liveRoute(): string
     {
-        $config = $this->container->has(Config::class) ? $this->container->get(Config::class) : null;
-        $live = $config instanceof Config ? $config->get('live') : null;
-        $route = is_array($live) && is_string($live['route'] ?? null) && $live['route'] !== '' ? $live['route'] : '/live';
+        $route = $this->liveConfig()['route'] ?? null;
 
-        return $route;
+        return \is_string($route) && $route !== '' ? $route : '/live';
+    }
+
+    /** @return array<string, mixed> */
+    private function liveConfig(): array
+    {
+        $live = $this->config()?->get('live');
+
+        return \is_array($live) ? $live : [];
+    }
+
+    /** The same optional typed configuration feeds every Desktop reader. */
+    private function config(): ?Config
+    {
+        $config = $this->container->has(Config::class) ? $this->container->get(Config::class) : null;
+
+        return $config instanceof Config ? $config : null;
     }
 
     /**
@@ -779,8 +765,7 @@ final class DesktopData
      */
     public function model(): array
     {
-        $config = $this->container->has(Config::class) ? $this->container->get(Config::class) : null;
-        $config = $config instanceof Config ? $config : null;
+        $config = $this->config();
 
         if (!class_exists(AgentEndpoint::class)) {
             return ['model' => null, 'endpoint' => null, 'model_from' => 'none', 'endpoint_from' => 'none'];
@@ -862,10 +847,9 @@ final class DesktopData
      */
     public function select(string $id): void
     {
-        if (preg_match('/^[0-9A-Za-z][0-9A-Za-z_:.-]{0,63}$/', $id) !== 1) {
-            return;
+        if (preg_match('/^[0-9A-Za-z][0-9A-Za-z_:.-]{0,63}$/', $id) === 1) {
+            $this->selectedId = $id;
         }
-        $this->selectedId = $id;
     }
 
     /**
@@ -890,12 +874,9 @@ final class DesktopData
             return $this->selectedId;
         }
         $files = $this->sessionFiles();
-        if ($files !== []) {
-            return basename($files[0], '.json');
-        }
-        // The ledger folds each stream in the order the file first names it, so the LAST key is the session
-        // most recently started — which is the one a person opening the page means by «the session».
-        return (string) array_key_last($this->ledgerSessions());
+
+        // With no store record, the last ledger key names the most recently opened stream.
+        return $files === [] ? (string) array_key_last($this->ledgerSessions()) : basename($files[0], '.json');
     }
 
     /**
@@ -1001,14 +982,11 @@ final class DesktopData
     /** The window a human declared, as the runtime reads it — or 0 when nobody did. */
     private function declaredWindow(): int
     {
-        $config = $this->container->has(Config::class) ? $this->container->get(Config::class) : null;
-        $declared = $config instanceof Config ? $config->get('agent.contextTokens') : null;
-        if (\is_string($declared) && ctype_digit($declared)) {
-            $declared = (int) $declared;
+        $declared = $this->config()?->get('agent.contextTokens');
+        if ((\is_int($declared) || (\is_string($declared) && ctype_digit($declared))) && (int) $declared > 0) {
+            return (int) $declared;
         }
-        if (\is_int($declared) && $declared > 0) {
-            return $declared;
-        }
+
         $environment = getenv('MILPA_AGENT_CONTEXT_TOKENS');
 
         return \is_string($environment) && ctype_digit($environment) ? (int) $environment : 0;
@@ -1075,7 +1053,7 @@ final class DesktopData
      *
      * @return list<array{class: string, messages: int, est_tokens: int}>
      *
-     * @codeCoverageIgnore reads through to the agent SessionStore; exercised by integration on a booted app
+     * @see \Milpa\Agent\SessionStore for the authoritative fold
      *                     (greenhouse evidence/0510), not by the standalone unit suite
      */
     public function tokenBudget(string $agentSessionId = ''): array
@@ -1123,10 +1101,7 @@ final class DesktopData
     /** @return list<string> */
     private function sessionFiles(): array
     {
-        if ($this->sessionsPath === '' || !is_dir($this->sessionsPath)) {
-            return [];
-        }
-        $files = glob(rtrim($this->sessionsPath, '/') . '/*.json') ?: [];
+        $files = is_dir($this->sessionsPath) ? (glob(rtrim($this->sessionsPath, '/') . '/*.json') ?: []) : [];
         sort($files);
 
         return $files;
@@ -1146,13 +1121,9 @@ final class DesktopData
      */
     private function storeRecord(string $id): ?array
     {
-        foreach ($this->sessionFiles() as $file) {
-            if (basename($file, '.json') === $id) {
-                return $this->readJson($file);
-            }
-        }
+        $file = rtrim($this->sessionsPath, '/') . '/' . $id . '.json';
 
-        return null;
+        return \in_array($file, $this->sessionFiles(), true) ? $this->readJson($file) : null;
     }
 
     /** @return array<string, mixed> */
