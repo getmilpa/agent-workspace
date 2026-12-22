@@ -3,6 +3,13 @@
 All notable changes to milpa/desktop-app are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.97.1](https://github.com/getmilpa/agent-workspace/compare/v0.97.0...v0.97.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **workspace:** share one validated ledger projection across the desktop ([#165](https://github.com/getmilpa/agent-workspace/issues/165)) ([c4ac13d](https://github.com/getmilpa/agent-workspace/commit/c4ac13d7061cac76d8b13780b999e43a793f1ee1))
+
 ## [0.97.0](https://github.com/getmilpa/agent-workspace/compare/v0.96.2...v0.97.0) (2026-12-19)
 
 ### Features
