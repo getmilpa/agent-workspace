@@ -47,7 +47,7 @@ namespace Milpa\AgentWorkspace\Data;
  *     activity: list<array{seq: int, type: string, data: string}>, started_by: ?string,
  *     question: ?string, sequence: ?string, ended: bool
  * }
- * @phpstan-type Entry array{seq: int, type: string, data: string, payload: array<string, mixed>}
+ * @phpstan-type Entry array{stream_id: string, recorded_at: ?string, seq: int, type: string, data: string, payload: array<string, mixed>}
  */
 final class LedgerSession
 {
@@ -94,18 +94,7 @@ final class LedgerSession
      */
     public static function all(string $file): array
     {
-        $streams = [];
-        foreach (self::project(LedgerRows::events($file)) as $id => $entry) {
-            $streams[$id][] = $entry;
-        }
-
-        $out = [];
-        foreach ($streams as $id => $rows) {
-            usort($rows, static fn (array $a, array $b): int => $a['seq'] <=> $b['seq']);
-            $out[$id] = self::reduce((string) $id, $rows);
-        }
-
-        return $out;
+        return (new DesktopLedger($file))->summaries;
     }
 
     /**
@@ -124,19 +113,23 @@ final class LedgerSession
      * Compute the exact activity text before discarding the model input. Even a short message or a
      * nested window can occur in the first 160 characters. The fold counts the call by its event type.
      *
+     * @internal
+     *
      * @template TKey of array-key
      *
      * @param iterable<TKey, array<string, mixed>> $events
      *
      * @return \Generator<TKey, Entry>
      */
-    private static function project(iterable $events): \Generator
+    public static function project(iterable $events): \Generator
     {
         foreach ($events as $key => $event) {
             $type = (string) ($event['type'] ?? '');
             $payload = \is_array($event['payload'] ?? null) ? $event['payload'] : [];
 
             yield $key => [
+                'stream_id' => \is_string($event['stream_id'] ?? null) ? $event['stream_id'] : '',
+                'recorded_at' => \is_string($event['recorded_at'] ?? null) ? $event['recorded_at'] : null,
                 'seq' => (int) ($event['seq'] ?? 0),
                 'type' => $type,
                 'data' => self::brief($payload),
@@ -146,11 +139,15 @@ final class LedgerSession
     }
 
     /**
+     * Reduce a sorted projection made by this class, never a caller-supplied preview.
+     *
+     * @internal
+     *
      * @param iterable<Entry> $entries
      *
      * @return Summary
      */
-    private static function reduce(string $id, iterable $entries): array
+    public static function reduce(string $id, iterable $entries): array
     {
         $session = new self();
         foreach ($entries as $entry) {

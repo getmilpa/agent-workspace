@@ -90,7 +90,7 @@ final class DesktopData
         if ($agentSid === '' || $file === null || !is_file($file)) {
             return [];
         }
-        $rows = LedgerRows::transcript($file, $agentSid);
+        $rows = $this->reading($file)?->rows($agentSid) ?? LedgerRows::transcript($file, $agentSid);
         // WHAT A PERSON'S OWN SESSION WAS REFUSED AND NOBODY CAN GRANT (greenhouse decisions/0609, path 1, I2), by the
         // seq of the refused call — the house's judgement, read; never this package's reading of a sentence.
         return LedgerTranscript::rows($rows, $this->refusedToAPerson($agentSid));
@@ -157,8 +157,52 @@ final class DesktopData
         self::$personFrontier = $reader;
     }
 
-    /** @var array<string, Summary>|null every session the ledger holds, folded once per request */
-    private ?array $ledger = null;
+    /** @var array<string, DesktopLedger> one projection per source, local to this Desktop */
+    private array $readings = [];
+
+    /**
+     * Older houses keep their original format-only and native readers.
+     * A changed file identity or append invalidates the projection on reuse.
+     */
+    private function reading(string $file): ?DesktopLedger
+    {
+        clearstatcache(true, $file);
+        if ($file === '' || !class_exists(\Milpa\Agent\SessionFile::class) || ($stat = @stat($file)) === false) {
+            return null;
+        }
+        $version = [$stat['dev'], $stat['ino'], $stat['size'], $stat['mtime'], $stat['ctime']];
+        $previous = $this->readings[$file] ?? null;
+
+        return $this->readings[$file] = $previous?->version === $version ? $previous : new DesktopLedger($file, $version);
+    }
+
+    /**
+     * Share only the kernel's own ledger with its delivery reader. A transcript
+     * override and a different house never supply facts about this session.
+     *
+     * @internal
+     *
+     * @return list<\Milpa\EventStore\Event>|null
+     */
+    public function deliveryEvents(string $root, string $session): ?array
+    {
+        $file = $this->kernelLedger();
+
+        return $file === $root . '/var/agent-sessions.jsonl' ? $this->reading($file)?->projected($session) : null;
+    }
+
+    /**
+     * The inbox, sequences and token budget belong to the booted kernel even
+     * when a different transcript is open. A strict reader handles any gaps.
+     *
+     * @return array<string, \Milpa\Agent\Session>
+     */
+    private function kernelRecords(): array
+    {
+        $file = $this->kernelLedger() ?? '';
+
+        return $this->reading($file)?->sessions() ?? self::sessionsAt($file)?->loadAll() ?? [];
+    }
 
     /**
      * Every session the agent's ledger holds, folded by {@see LedgerSession} — the truth the surfaces read.
@@ -167,7 +211,9 @@ final class DesktopData
      */
     public function ledgerSessions(): array
     {
-        return $this->ledger ??= LedgerSession::all($this->ledgerFile() ?? '');
+        $file = $this->ledgerFile() ?? '';
+
+        return $this->reading($file)->summaries ?? LedgerSession::all($file);
     }
 
     /**
@@ -215,12 +261,6 @@ final class DesktopData
                 ? \Milpa\Agent\SessionFile::open($file)
                 : new \Milpa\EventStore\FileEventStore($file),
         );
-    }
-
-    /** The inbox and token budget belong to the booted kernel, even when a different transcript is open. */
-    private function kernelSessions(): ?\Milpa\Agent\SessionStore
-    {
-        return self::sessionsAt($this->kernelLedger());
     }
 
     /** The ledger the agent writes: the one handed to the constructor, else the booted app's `var/agent-sessions.jsonl`. */
@@ -424,7 +464,7 @@ final class DesktopData
      */
     public function pendingDecisions(): array
     {
-        return PendingDecision::inbox($this->kernelSessions()?->loadAll() ?? []);
+        return PendingDecision::inbox($this->kernelRecords());
     }
 
     /**
@@ -526,29 +566,11 @@ final class DesktopData
     public function declaredSequences(): array
     {
         $kernel = $this->kernel(\Milpa\AppRuntime\Sequence\DeclaredSequences::class);
-        if ($kernel === null) {
-            return [];
-        }
-        $declared = \Milpa\AppRuntime\Sequence\DeclaredSequences::underRoot($kernel->root());
 
-        // Which sessions are parked on a sequence, and at which operation — read from the same ledger the
-        // inbox reads. A session id here is the one `sequence:run` derives: `sequence:<name>`.
-        $sessions = $this->kernelSessions()?->loadAll() ?? [];
-
-        return array_map(static function (string $name) use ($declared, $sessions): array {
-            $sessionId = 'sequence:' . $name;
-            $paused = isset($sessions[$sessionId]->pausedSequence);
-            $question = $paused ? $sessions[$sessionId]->question : null;
-
-            return [
-                'name' => $name,
-                'steps' => array_column($declared->stepsOf($name) ?? [], 'operation'),
-                'session' => $sessionId,
-                'paused' => $paused,
-                'pending_operation' => PendingDecision::claim($question->why ?? null)['operation'],
-                'pending_question_id' => $question->id ?? '',
-            ];
-        }, $declared->names());
+        return $kernel === null ? [] : PendingDecision::sequences(
+            \Milpa\AppRuntime\Sequence\DeclaredSequences::underRoot($kernel->root()),
+            $this->kernelRecords(),
+        );
     }
 
     /**
@@ -1058,7 +1080,7 @@ final class DesktopData
      */
     public function tokenBudget(string $agentSessionId = ''): array
     {
-        $session = $agentSessionId === '' ? null : $this->kernelSessions()?->load($agentSessionId);
+        $session = $agentSessionId === '' ? null : self::sessionsAt($this->kernelLedger())?->load($agentSessionId);
         $byClass = [];
         foreach ($session?->classifiedWindow() ?? [] as $message) {
             $class = $message['class'];

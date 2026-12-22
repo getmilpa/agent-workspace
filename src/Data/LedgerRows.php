@@ -29,20 +29,41 @@ final class LedgerRows
      * or a partial last line. Decode before filtering so a damaged chain on any stream
      * invalidates its bases, even during a transcript read. No yield holds a file lock.
      *
-     * @return \Generator<string, array<string, mixed>>
+     * The generator's return value says whether a strict native fold may safely
+     * use this view. Otherwise that reader applies its own error policy to the file.
+     *
+     * @return \Generator<string, array<string, mixed>, mixed, bool>
      */
     public static function events(string $file): \Generator
     {
         $codec = class_exists(DeltaCodec::class)
             ? new DeltaCodec(['session.model_called' => ['messages', 'window']])
             : null;
+        $complete = true;
         foreach (self::lines($file) as $line) {
             $row = self::decode($line, $codec);
+            $complete = $complete && self::native($row);
             $stream = $row['stream_id'] ?? null;
             if (\is_string($stream) && str_starts_with($stream, LedgerSession::PREFIX)) {
                 yield substr($stream, \strlen(LedgerSession::PREFIX)) => $row;
             }
         }
+
+        return $complete;
+    }
+
+    /**
+     * Check every original field before projecting, including unrelated streams.
+     * The tolerant transcript may still use an incomplete legacy record.
+     *
+     * @param array<string, mixed>|null $row
+     */
+    private static function native(?array $row): bool
+    {
+        return isset($row['stream_id'], $row['type'], $row['payload'], $row['seq'])
+            && \is_string($row['stream_id']) && \is_string($row['type'])
+            && \is_array($row['payload']) && \is_int($row['seq'])
+            && (!isset($row['recorded_at']) || (\is_string($row['recorded_at']) && date_create_immutable($row['recorded_at']) !== false));
     }
 
     /**
@@ -53,14 +74,13 @@ final class LedgerRows
      */
     private static function lines(string $file): \Generator
     {
-        if ($file === '' || !is_file($file) || ($handle = fopen($file, 'rb')) === false) {
+        if ($file === '' || !is_file($file)) {
             return;
         }
+        $handle = fopen($file, 'rb') ?: throw new \RuntimeException('Unable to open the session ledger.');
 
         try {
-            if (!flock($handle, LOCK_SH)) {
-                throw new \RuntimeException('Unable to lock the session ledger.');
-            }
+            flock($handle, LOCK_SH) ?: throw new \RuntimeException('Unable to lock the session ledger.');
             $stat = fstat($handle) ?: throw new \RuntimeException('Unable to measure the session ledger.');
             flock($handle, LOCK_UN) ?: throw new \RuntimeException('Unable to release the session ledger.');
             $digest = self::fingerprint($handle, $stat['size']);

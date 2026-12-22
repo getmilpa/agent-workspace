@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace Milpa\AgentWorkspace\Data;
 
 use Milpa\Agent\Session;
+use Milpa\AppRuntime\Sequence\DeclaredSequences;
 
 /**
  * Project the pending operation and its exact question id for both consent surfaces.
@@ -55,11 +56,37 @@ final class PendingDecision
     }
 
     /**
+     * A declared sequence can be listed before it starts. Only its own pause
+     * can supply the card's question, including a pause with no open question.
+     *
+     * @param array<string, Session> $sessions
+     *
+     * @return list<array{name: string, steps: list<string>, session: string, paused: bool, pending_operation: string, pending_question_id: string}>
+     */
+    public static function sequences(DeclaredSequences $declared, array $sessions): array
+    {
+        return array_map(static function (string $name) use ($declared, $sessions): array {
+            $sessionId = 'sequence:' . $name;
+            $paused = isset($sessions[$sessionId]->pausedSequence);
+            $question = $paused ? $sessions[$sessionId]->question : null;
+
+            return [
+                'name' => $name,
+                'steps' => array_column($declared->stepsOf($name) ?? [], 'operation'),
+                'session' => $sessionId,
+                'paused' => $paused,
+                'pending_operation' => self::claim($question->why ?? null)['operation'],
+                'pending_question_id' => $question->id ?? '',
+            ];
+        }, $declared->names());
+    }
+
+    /**
      * The inbox and sequence list read the same operation from the pending question.
      *
      * @return array{operation: string, ...}
      */
-    public static function claim(?string $why): array
+    private static function claim(?string $why): array
     {
         $data = $why === null || $why === '' ? null : json_decode($why, true);
 
