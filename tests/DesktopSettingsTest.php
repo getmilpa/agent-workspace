@@ -207,7 +207,7 @@ final class DesktopSettingsTest extends TestCase
         // The class is not loadable in this package (app-runtime is not a dependency), so a declared passkey
         // gate is a fallback here — until a stand-in bearing its exact name is loaded, below, and the string
         // rule is exercised end to end, case-insensitively.
-        if (!class_exists(DesktopSettings::PASSKEY_GATE, false)) {
+        if (!class_exists(DesktopSettings::PASSKEY_GATE)) {
             $unloadable = DesktopSettings::fromConfig(new Config(['workspace' => ['middleware' => [DesktopSettings::PASSKEY_GATE]]]));
             self::assertSame('fallback', $unloadable->gateKind(), 'a passkey gate that cannot be loaded is a fallback like any other');
             self::assertSame('fallback', $unloadable->gateLabel());
