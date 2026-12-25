@@ -118,7 +118,7 @@ final class Surfaces
             GateComponent::class => fn (DesktopComponents $live, array $props): string => $this->gateOf()->render(),
             WorkBoardComponent::class => fn (DesktopComponents $live, array $props): string => $this->workBoardOf()->render(),
             ActivityComponent::class => fn (DesktopComponents $live, array $props): string => $this->activityOf()->render(),
-            ContextComponent::class => fn (DesktopComponents $live, array $props): string => $this->contextOf()->render(\is_array($props['sections'] ?? null) ? $props['sections'] : []),
+            ContextComponent::class => fn (DesktopComponents $live, array $props): string => $this->contextOf()->render(self::contextPanels($props['sections'] ?? null)),
             ThinkingComponent::class => fn (DesktopComponents $live, array $props): string => $this->thinkingOf()->render(),
             AgentMessageComponent::class => fn (DesktopComponents $live, array $props): string => $this->agentMessageOf()->render(),
             UserMessageComponent::class => fn (DesktopComponents $live, array $props): string => $this->messages()->user(),
@@ -243,5 +243,27 @@ final class Surfaces
     private function catalog(): Catalog
     {
         return $this->catalogue ?? new Catalog();
+    }
+
+    /**
+     * @return list<array{id: string, title: string|null, html: string}>
+     */
+    private static function contextPanels(mixed $raw): array
+    {
+        if (!\is_array($raw)) {
+            return [];
+        }
+        $panels = [];
+        foreach ($raw as $panel) {
+            if (\is_array($panel) && \is_string($panel['id'] ?? null) && \is_string($panel['html'] ?? null)) {
+                $panels[] = [
+                    'id' => $panel['id'],
+                    'title' => \is_string($panel['title'] ?? null) ? $panel['title'] : null,
+                    'html' => $panel['html'],
+                ];
+            }
+        }
+
+        return $panels;
     }
 }

@@ -204,7 +204,7 @@ final class DecisionsInboxView
                         . (($refusal['named'] ?? true) ? '' : ' ' . sprintf($copy['unnamed'], (string) $plugin)),
                     default => '',
                 };
-                $call = isset($refusal['call']) ? $this->shownCall($refusal['tool'], $refusal['call']) : '';
+                $call = isset($refusal['call']) ? AdmissionCardRenderer::shownCall($refusal['tool'], $refusal['call']) : '';
                 $cards .= '<li class="decision-card decision-card--frontier' . ($informed ? ' decision-card--informed' : '') . '"'
                     . ' data-seat-session="' . $this->esc($seat['session']) . '"'
                     . ' data-seat-seq="' . $refusal['seq'] . '" data-seat-permission="' . $this->esc($refusal['permission']) . '"'
@@ -214,8 +214,8 @@ final class DecisionsInboxView
                     . '<p class="decision-card__facts">' . $this->esc($facts) . '</p>'
                     . ($call !== '' ? '<p class="decision-card__facts" data-seat-call>' . $this->esc($copy['call']) . ' <code>' . $this->esc($call) . '</code></p>' : '')
                     . ($opens !== '' ? '<p class="decision-card__facts" data-seat-opens>' . $this->esc($opens) . '</p>' : '')
-                    . $this->suspendsHtml($refusal, (string) $plugin, $copy)
-                    . $this->standsHtml($refusal, $plugin, $copy)
+                    . AdmissionCardRenderer::suspendsHtml($refusal, (string) $plugin, $copy)
+                    . AdmissionCardRenderer::standsHtml($refusal, $plugin, $copy)
                     . ($informed
                         ? '<p class="decision-card__facts"><label><input type="checkbox" data-seat-ack> ' . $this->esc(sprintf($copy['ack'], (string) $plugin)) . '</label></p>'
                         : '')
@@ -237,10 +237,10 @@ final class DecisionsInboxView
                     continue;
                 }
                 $sessions = \count($asked[$key]);
-                $call = isset($admission['call']) ? $this->shownCall((string) $admission['tool'], $admission['call']) : '';
-                $cards .= $this->admissionCard(
+                $call = isset($admission['call']) ? AdmissionCardRenderer::shownCall((string) $admission['tool'], $admission['call']) : '';
+                $cards .= AdmissionCardRenderer::renderCard(
                     $admission,
-                    $copy,
+                    $copy + self::FRONTIER_COPY,
                     ' data-seat-session="' . $this->esc($seat['session']) . '" data-seat-seq="' . (int) $admission['seq'] . '"',
                     ($seat['goal'] !== '' ? '<p class="decision-card__goal">' . $this->esc($seat['goal']) . '</p>' : '')
                         . '<p class="decision-card__q">' . $this->esc(sprintf($copy['admit_q'], (string) $admission['permission'], (string) $admission['capability'])) . '</p>'
@@ -257,258 +257,6 @@ final class DecisionsInboxView
         // and the policy — the page re-reads it from the house instead of deriving it again from a push.
         return LiveRegion::of(LiveRegion::DECISIONS_FRONTIER, '<ol class="mui-replay__stream" id="milpa-frontier-list">' . $cards . '</ol>'
             . ($cards === '' ? '<div class="mui-empty" id="milpa-frontier-empty"><p class="mui-empty__desc">' . $this->esc($empty) . '</p></div>' : ''));
-    }
-
-    /**
-     * The card a person admits one scope of a built capability from (greenhouse decisions/0590, 0597).
-     *
-     * THE CARD JUDGES NOTHING. Which verbs the scope opens, what each declares, where its work keeps its state, how
-     * a call of it would run in this house, whether it may be admitted at all — every one arrives judged by the
-     * house, with `contract`: the digest of exactly what is shown here. That digest travels on the card and inside
-     * what the passkey approves, so the reader approves what was read; it is never one touch — a box the reader
-     * ticks knowingly comes first. A scope the house says is not admissible shows its contract and nothing to
-     * approve.
-     *
-     * @param array<string, mixed>  $card  the house's row: `capability`, `permission`, `opens`, `contract`, `not_admissible`
-     * @param array<string, string> $copy
-     * @param string                $bound the attributes that say what the approval is bound to — a refused call, or a seat
-     * @param string                $head  what stands above the contract: who asks, or for whom
-     * @param string                $hook  the button's hook: `data-seat-grant` from a refusal, `data-seat-admit` without one
-     * @param string                $more  what follows the button
-     */
-    private function admissionCard(array $card, array $copy, string $bound, string $head, string $hook, string $more = ''): string
-    {
-        $copy += self::FRONTIER_COPY;
-        $permission = (string) ($card['permission'] ?? $card['scope'] ?? '');
-        $capability = (string) ($card['capability'] ?? '');
-        $contract = \is_string($card['contract'] ?? null) ? $card['contract'] : '';
-        $blocked = \is_string($card['not_admissible'] ?? null) ? $card['not_admissible'] : null;
-        $offered = $blocked === null && $contract !== '';
-
-        return '<li class="decision-card decision-card--frontier decision-card--informed decision-card--admission"' . $bound
-            . ($offered ? ' data-seat-admits="' . $this->esc($contract) . '"' : '') . ' data-seat-permission="' . $this->esc($permission) . '">'
-            . $head
-            . $this->tookBack($card, $copy)
-            . $this->worksHtml($card, $capability, $copy)
-            . '<p class="decision-card__facts" data-admit-opens>' . $this->esc($copy['admit_opens']) . '</p>'
-            . $this->contractHtml(\is_array($card['opens'] ?? null) ? $card['opens'] : [], $copy)
-            . '<p class="decision-card__facts">' . $this->esc(sprintf($copy['not_opened'], $capability)) . ' ' . $this->esc($copy['house_limit']) . '</p>'
-            . ($contract !== '' ? '<p class="decision-card__facts" data-admit-digest>' . $this->esc($copy['digest']) . ' <code title="' . $this->esc($contract) . '">' . $this->esc(substr($contract, 0, 19)) . '…</code></p>' : '')
-            . ($blocked !== null ? '<p class="decision-card__facts" data-admit-blocked>' . $this->esc(sprintf($copy['blocked'], $blocked)) . '</p>' : '')
-            . ($offered
-                ? '<p class="decision-card__facts"><label><input type="checkbox" data-seat-ack> ' . $this->esc(sprintf($copy['admit_ack'], $permission, $capability)) . '</label></p>'
-                : '')
-            . '<p class="decision-card__facts" data-seat-status></p>'
-            . '<p class="decision-card__options">'
-            . ($offered ? '<button type="button" class="mui-btn mui-btn--sm mui-btn--danger" ' . $hook . '>' . $this->esc(sprintf($copy['admit'], $permission, $capability)) . '</button>' : '')
-            . $more
-            . '</p>'
-            . '</li>';
-    }
-
-    /**
-     * IN WORKS OR ADMITTED, NEVER BOTH (greenhouse decisions/0590, rule 10). Admitting takes the capability's
-     * building permit from every seat that holds it: something the act does beyond what its button names, so the
-     * card says whose it closes before the touch. Who holds it arrives from the house; where nobody does, or the
-     * house does not say, the card says nothing of it.
-     *
-     * @param array<string, mixed>  $card
-     * @param array<string, string> $copy
-     */
-    private function worksHtml(array $card, string $capability, array $copy): string
-    {
-        $works = \is_array($card['works'] ?? null) ? $card['works'] : [];
-        $holders = array_values(array_filter(\is_array($works['holders'] ?? null) ? $works['holders'] : [], '\is_string'));
-        if ($holders === []) {
-            return '';
-        }
-
-        return '<p class="decision-card__facts" data-admit-works>'
-            . $this->esc(sprintf($copy['admit_works'], $capability, $this->listed(array_map($this->shortKey(...), $holders), $copy)))
-            . '</p>';
-    }
-
-    /**
-     * How far the grant reaches, when the house says it does (greenhouse decisions/0602): opened knowingly over
-     * existing work, it stands for the session — the house then writes inside that plugin without asking about each
-     * piece. Said on the card, above the box and the button, because it is part of what the act does. Only the
-     * reach this panel knows is said; a house that sends none is shown the card as it was.
-     *
-     * @param array<string, mixed>  $refusal
-     * @param array<string, string> $copy
-     */
-    private function standsHtml(array $refusal, ?string $plugin, array $copy): string
-    {
-        if ($plugin === null || ($refusal['stands_for'] ?? null) !== 'session') {
-            return '';
-        }
-
-        return '<p class="decision-card__facts" data-seat-stands>' . $this->esc(sprintf($copy['stands_session'], $plugin)) . '</p>';
-    }
-
-    /**
-     * What granting the building permit of a capability persons admitted suspends: who was admitted what. While
-     * that permit stands no seat uses its verbs, and the next admission closes it — said on the card, because the
-     * button only names the scope (rule 10).
-     *
-     * @param array<string, mixed>  $refusal
-     * @param array<string, string> $copy
-     */
-    private function suspendsHtml(array $refusal, string $plugin, array $copy): string
-    {
-        $who = [];
-        foreach (\is_array($refusal['suspends'] ?? null) ? $refusal['suspends'] : [] as $held) {
-            if (!\is_array($held) || !\is_string($held['seat'] ?? null)) {
-                continue;
-            }
-            $scopes = array_values(array_filter(\is_array($held['scopes'] ?? null) ? $held['scopes'] : [], '\is_string'));
-            $who[] = sprintf($copy['suspends_to'], implode(', ', $scopes), $this->shortKey($held['seat']));
-        }
-        if ($who === []) {
-            return '';
-        }
-
-        return '<p class="decision-card__facts" data-seat-suspends>' . $this->esc(sprintf($copy['suspends'], $plugin, implode('; ', $who))) . '</p>';
-    }
-
-    /** A seat's key as a line can carry it: enough to match the one «Your seats» prints whole. */
-    private function shortKey(string $key): string
-    {
-        return mb_strlen($key) > 12 ? mb_substr($key, 0, 12) . '…' : $key;
-    }
-
-    /**
-     * Names in a sentence: «a», «a and b», «a, b and c».
-     *
-     * @param list<string>          $names
-     * @param array<string, string> $copy
-     */
-    private function listed(array $names, array $copy): string
-    {
-        $last = array_pop($names);
-
-        return $names === [] ? (string) $last : implode(', ', $names) . ' ' . $copy['and'] . ' ' . $last;
-    }
-
-    /**
-     * That a person took this scope back from the seat, by whom and when (greenhouse decisions/0590, rule 12) — so
-     * the reader knows this is not something nobody decided. The house says it; a card it says nothing about, and
-     * a runtime that does not know withdrawals, print nothing.
-     *
-     * @param array<string, mixed>  $card
-     * @param array<string, string> $copy
-     */
-    private function tookBack(array $card, array $copy): string
-    {
-        $withdrawn = \is_array($card['withdrawn'] ?? null) ? $card['withdrawn'] : null;
-        if ($withdrawn === null || !\is_string($withdrawn['by'] ?? null)) {
-            return '';
-        }
-
-        return '<p class="decision-card__facts" data-admit-withdrawn>'
-            . $this->esc(sprintf($copy['admit_withdrawn'], $withdrawn['by'], \is_string($withdrawn['at'] ?? null) ? $withdrawn['at'] : ''))
-            . '</p>';
-    }
-
-    /**
-     * A scope's contract as a table: one verb per row — what it declares it does, its effects as declared, where
-     * its work keeps its state and who said so, and how a call of it would run here. Under it, each verb's
-     * description, labelled as the capability's own words: whoever built the capability wrote them, and that may
-     * be the seat that asks.
-     *
-     * @param array<mixed>          $opens
-     * @param array<string, string> $copy
-     */
-    private function contractHtml(array $opens, array $copy): string
-    {
-        $rows = '';
-        $words = '';
-        foreach ($opens as $verb) {
-            if (!\is_array($verb) || !\is_string($verb['verb'] ?? null)) {
-                continue;
-            }
-            $does = [($verb['mutating'] ?? false) === true ? $copy['does_writes'] : $copy['does_reads']];
-            if (($verb['requiresConfirmation'] ?? false) === true) {
-                $does[] = $copy['does_confirms'];
-            }
-            if (\is_string($verb['namedTarget'] ?? null) && $verb['namedTarget'] !== '') {
-                $does[] = sprintf($copy['does_names'], $verb['namedTarget']);
-            }
-            $standing = match ($verb['standing'] ?? null) {
-                'admitted' => $copy['standing_admitted'],
-                'changed' => $copy['standing_changed'],
-                'added' => $copy['standing_added'],
-                'withdrawn' => $copy['standing_withdrawn'],
-                default => '',
-            };
-            $effects = \is_array($verb['effects'] ?? null) ? $verb['effects'] : [];
-            $declared = implode(' · ', array_filter(array_map(
-                static fn (string $axis): string => \is_string($effects[$axis] ?? null) ? $effects[$axis] : '',
-                ['mutation', 'externality', 'reversibility', 'authority'],
-            )));
-            $state = \is_array($verb['state'] ?? null) ? $verb['state'] : null;
-            $paths = $state === null || !\is_array($state['paths'] ?? null) ? [] : array_filter($state['paths'], '\is_string');
-            $where = $state === null
-                ? $this->esc($copy['state_none'])
-                : implode(' ', array_map(fn (string $path): string => '<code>' . $this->esc($path) . '</code>', $paths))
-                    . ' ' . $this->esc(($state['source'] ?? null) === 'declared' ? $copy['state_declared'] : $copy['state_entities']);
-            $runs = \is_array($verb['runs'] ?? null) ? $verb['runs'] : [];
-            $why = \is_string($runs['why'] ?? null) ? $runs['why'] : '';
-            $how = match ($runs['how'] ?? null) {
-                'reads' => $copy['runs_reads'],
-                'trial' => $copy['runs_trial'],
-                'house' => $copy['runs_house'] . ' — ' . (($runs['pre_image'] ?? false) === true ? $copy['runs_pre'] : $copy['runs_nopre']),
-                'asks' => sprintf($copy['runs_asks'], $why),
-                'refused' => sprintf($copy['runs_refused'], $why),
-                // The house does not run it confined to that state, and says why (confinement switched off here, or
-                // an agent runtime that cannot record where work ran). A value this panel has no words for is left
-                // unsaid: an empty cell claims nothing.
-                'open' => sprintf($copy['runs_open'], $why),
-                default => '',
-            };
-            $rows .= '<tr data-admit-verb="' . $this->esc($verb['verb']) . '">'
-                . '<td><code>' . $this->esc($verb['verb']) . '</code>' . ($standing !== '' ? ' <em>' . $this->esc($standing) . '</em>' : '') . '</td>'
-                . '<td>' . $this->esc(implode(' · ', $does)) . '</td>'
-                . '<td>' . $this->esc($declared) . '</td>'
-                . '<td>' . $where . '</td>'
-                . '<td>' . $this->esc($how) . '</td>'
-                . '</tr>';
-            if (\is_string($verb['description'] ?? null) && $verb['description'] !== '') {
-                $words .= '<li><code>' . $this->esc($verb['verb']) . '</code> — ' . $this->esc($verb['description']) . '</li>';
-            }
-        }
-        if ($rows === '') {
-            return '';
-        }
-        $head = '';
-        foreach (['col_verb', 'col_does', 'col_effects', 'col_state', 'col_runs'] as $column) {
-            $head .= '<th scope="col">' . $this->esc($copy[$column]) . '</th>';
-        }
-
-        return '<table class="decision-card__contract" data-admit-contract><thead><tr>' . $head . '</tr></thead><tbody>' . $rows . '</tbody></table>'
-            . ($words === '' ? '' : '<p class="decision-card__facts">' . $this->esc($copy['words']) . '</p><ul class="decision-card__words">' . $words . '</ul>');
-    }
-
-    /**
-     * A recorded call as a person reads it — `tool name=value …`, an empty or spaced text quoted — shown, never
-     * interpreted: what the call would do is its handler's to say, not its spelling's (decisions/0510).
-     *
-     * @param array<string, mixed> $arguments
-     */
-    private function shownCall(string $tool, array $arguments): string
-    {
-        $parts = [$tool];
-        foreach ($arguments as $name => $value) {
-            $text = match (true) {
-                \is_bool($value) => $value ? 'true' : 'false',
-                $value === null => 'null',
-                \is_scalar($value) => (string) $value,
-                default => (string) json_encode($value, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE),
-            };
-            $parts[] = $name . '=' . (\is_string($value) && ($value === '' || preg_match('/\s/u', $value) === 1) ? '"' . $text . '"' : $text);
-        }
-
-        return implode(' ', $parts);
     }
 
     /**
@@ -626,7 +374,7 @@ final class DecisionsInboxView
         // The building permits it holds of what the house built, and the ones an admission closed for it (rule 10).
         $permits = array_values(array_filter(\is_array($seat['permits'] ?? null) ? $seat['permits'] : [], '\is_string'));
         if ($permits !== []) {
-            $html .= '<p class="decision-card__facts" data-seat-permits>' . $this->esc(sprintf($copy['permits'], $this->listed($permits, $copy))) . '</p>';
+            $html .= '<p class="decision-card__facts" data-seat-permits>' . $this->esc(sprintf($copy['permits'], AdmissionCardRenderer::listed($permits, $copy + self::FRONTIER_COPY))) . '</p>';
         }
         foreach (\is_array($seat['closures'] ?? null) ? $seat['closures'] : [] as $closure) {
             if (!\is_array($closure) || !\is_string($closure['capability'] ?? null)) {
@@ -653,9 +401,9 @@ final class DecisionsInboxView
                 continue;
             }
             $card['permission'] = $card['scope'] ?? '';
-            $waiting .= $this->admissionCard(
+            $waiting .= AdmissionCardRenderer::renderCard(
                 $card,
-                $copy,
+                $copy + self::FRONTIER_COPY,
                 ' data-admit-seat="' . $this->esc((string) $seat['fingerprint']) . '"',
                 // A scope a person admitted and the works suspend is not one nobody admitted: the house says which.
                 '<p class="decision-card__q">' . $this->esc(sprintf($copy[($card['suspended'] ?? false) === true ? 'suspended_scope' : 'uncovered'], (string) $card['permission'], (string) ($card['capability'] ?? ''))) . '</p>'
