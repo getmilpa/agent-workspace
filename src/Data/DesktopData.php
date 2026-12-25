@@ -14,22 +14,12 @@ declare(strict_types=1);
 
 namespace Milpa\AgentWorkspace\Data;
 
-use Milpa\AgentWorkspace\Controllers\PanelDoorController;
-use Milpa\Attributes\PluginMetadata;
 use Milpa\AgentWorkspace\Live\ShellEventLog;
 use Milpa\Interfaces\Di\DIContainerInterface;
-use Milpa\Runtime\Config;
-use Milpa\AppRuntime\Config\AgentEndpoint;
-use Milpa\Runtime\Kernel;
 
 /**
- * The Desktop's data seam — real data the screens consume, not mocks (greenhouse decisions/0481, 0482).
- *
- * It reads what the running app actually knows: CAPABILITIES from the booted plugins' `#[PluginMetadata]`
- * (off the {@see Kernel} the app registers), the MODEL from {@see Config}, the SESSIONS from the app's
- * on-disk session store (JSON files under `desktop.sessions.path`, default `.milpa/sessions/`) with the
- * current session's COUNTERS and WORK board read from that same file, and the AUDIT facts from the shared
- * {@see ShellEventLog}. Missing sources leave their screens empty.
+ * The Desktop's data seam — real data the screens consume from the booted house,
+ * agent session ledger, on-disk session store, and shared {@see ShellEventLog}.
  *
  * @phpstan-import-type Summary from LedgerSession
  * @phpstan-import-type Verdict from LedgerSession
@@ -45,42 +35,37 @@ final class DesktopData
     /** Named as a string: milpa/app-runtime owns the frontier, and this package does not require it. */
     public const string FRONTIER = 'Milpa\\AppRuntime\\Agent\\SeatFrontier';
 
-    /**
-     * The class asked what a person's session was refused. Held as a string that is not a literal, so that whether the
-     * runtime installed HERE reads those refusals yet is asked of the class at run time, never decided when this
-     * package is analysed against whichever runtime it was installed with.
-     */
+    /** Class queried for personal refusals at runtime. */
     private static string $frontier = self::FRONTIER;
 
-    /**
-     * Who answers {@see refusedToAPerson()} — null, the house's own frontier; or a test's stand-in, handed the session.
-     *
-     * @var (\Closure(string): mixed)|null
-     */
+    /** @var (\Closure(string): mixed)|null */
     private static ?\Closure $personFrontier = null;
 
-    /** The permission modes a turn carries (greenhouse decisions/0202). */
+    /** The permission modes a turn carries. */
     private const array MODES = ['ask', 'acknowledge', 'auto'];
 
+    private readonly HouseCatalogReader $house;
+
+    /** @var array<string, DesktopLedger> */
+    private array $readings = [];
+
+    private ?string $selectedId = null;
+
+    /** @var list<string>|null */
+    private ?array $panelSessionIds = null;
+
     public function __construct(
-        private readonly DIContainerInterface $container,
+        DIContainerInterface $container,
         private readonly ?ShellEventLog $log = null,
         private readonly string $sessionsPath = '',
         private readonly ?DesktopStore $store = null,
         private readonly ?string $ledgerPath = null,
     ) {
+        $this->house = new HouseCatalogReader($container);
     }
 
     /**
-     * The thread of ONE agent session, replayed from the ledger the agent writes (greenhouse evidence/0561).
-     *
-     * A reload used to paint nothing: the thread lived in the page's memory, and the ledger — the one truth,
-     * `var/agent-sessions.jsonl` — was never read into it. This reads that stream by its format (one JSON
-     * line per event: `stream_id`, `type`, `payload`, `seq`) and keeps what a human reads as a conversation:
-     * the turns, the tool calls, the questions parked and answered, a sequence pausing and resuming, and the
-     * point where the window compacted. The
-     * client paints each row with the same prototypes a live turn uses, so a replayed thread and a live one
-     * are the same markup.
+     * Thread of one agent session replayed from the ledger, annotated with any personal refusals.
      *
      * @return list<array<string, mixed>>
      */
@@ -91,94 +76,27 @@ final class DesktopData
             return [];
         }
         $rows = $this->reading($file)?->rows($agentSid) ?? LedgerRows::transcript($file, $agentSid);
-        // WHAT A PERSON'S OWN SESSION WAS REFUSED AND NOBODY CAN GRANT (greenhouse decisions/0609, path 1, I2), by the
-        // seq of the refused call — the house's judgement, read; never this package's reading of a sentence.
-        return LedgerTranscript::rows($rows, $this->refusedToAPerson($agentSid));
-    }
 
-    /**
-     * What a session a PERSON opened was refused and nobody can grant, keyed by the seq of the refused call (greenhouse
-     * decisions/0609, path 1, I2).
-     *
-     * A person's session runs with her passkey: it is nobody's seat, the frontier only knows seats, and so nothing
-     * of it ever reached Decisions (`seatFrontier()` is empty for it, as decided — decisions/0493). The house now
-     * reads those refusals apart, as rows shaped like a seat's refusal without a seat; this hands them to the thread
-     * so it can tell her, where she is, what her session cannot do. The judgement is app-runtime's
-     * ({@see \Milpa\AppRuntime\Agent\SeatFrontier}), re-made from the recorded call: nothing here parses a refusal's
-     * sentence, and nothing here grants.
-     *
-     * Guarded so an app without the runtime, or with one that does not read them yet, shows none — and a house that
-     * cannot be asked, or answers something that is not such a row, shows none either: the thread is then what it was.
-     *
-     * @return array<int, array{seq: int, tool: string, plugin: ?string, permission: string}>
-     */
-    private function refusedToAPerson(string $agentSid): array
-    {
-        try {
-            $rows = self::$personFrontier !== null ? (self::$personFrontier)($agentSid) : $this->askTheHouseWhatAPersonWasRefused($agentSid);
-        } catch (\Throwable) {
-            return [];
-        }
-        $bySeq = [];
-        foreach (\is_array($rows) ? $rows : [] as $row) {
-            if (\is_array($row) && \is_int($row['seq'] ?? null) && \is_string($row['tool'] ?? null) && $row['tool'] !== ''
-                && \is_string($row['permission'] ?? null) && $row['permission'] !== '') {
-                $bySeq[$row['seq']] = ['seq' => $row['seq'], 'tool' => $row['tool'], 'plugin' => \is_string($row['plugin'] ?? null) ? $row['plugin'] : null, 'permission' => $row['permission']];
-            }
-        }
-
-        return $bySeq;
-    }
-
-    /**
-     * The house's own answer: app-runtime's frontier, over this app's ledger.
-     *
-     * @return mixed what the runtime returns — rows, when it reads them
-     *
-     * @codeCoverageIgnore reads through to app-runtime's frontier; exercised on a booted app, not by the standalone suite
-     */
-    private function askTheHouseWhatAPersonWasRefused(string $agentSid): mixed
-    {
-        // An older runtime may know about seats alone.
-        return method_exists(self::$frontier, 'refusedToAPerson')
-            ? $this->frontier()?->refusedToAPerson($agentSid) ?? []
-            : [];
+        return LedgerTranscript::rows(
+            $rows,
+            $this->house->refusedToAPerson($agentSid, $file, self::$frontier, self::$personFrontier),
+        );
     }
 
     /**
      * Name who answers what a person's own session was refused — null restores the house's frontier.
      *
-     * @param (\Closure(string): mixed)|null $reader handed the session, answers the runtime's rows
+     * @param (\Closure(string): mixed)|null $reader
      *
-     * @internal a seam for tests: the judgement is the runtime's, and a suite must be able to stand in for it
+     * @internal
      */
     public static function usePersonFrontier(?\Closure $reader): void
     {
         self::$personFrontier = $reader;
     }
 
-    /** @var array<string, DesktopLedger> one projection per source, local to this Desktop */
-    private array $readings = [];
-
     /**
-     * Older houses keep their original format-only and native readers.
-     * A changed file identity or append invalidates the projection on reuse.
-     */
-    private function reading(string $file): ?DesktopLedger
-    {
-        clearstatcache(true, $file);
-        if ($file === '' || !class_exists(\Milpa\Agent\SessionFile::class) || ($stat = @stat($file)) === false) {
-            return null;
-        }
-        $version = [$stat['dev'], $stat['ino'], $stat['size'], $stat['mtime'], $stat['ctime']];
-        $previous = $this->readings[$file] ?? null;
-
-        return $this->readings[$file] = $previous?->version === $version ? $previous : new DesktopLedger($file, $version);
-    }
-
-    /**
-     * Share only the kernel's own ledger with its delivery reader. A transcript
-     * override and a different house never supply facts about this session.
+     * Share only the kernel's own ledger with its delivery reader.
      *
      * @internal
      *
@@ -192,20 +110,7 @@ final class DesktopData
     }
 
     /**
-     * The inbox, sequences and token budget belong to the booted kernel even
-     * when a different transcript is open. A strict reader handles any gaps.
-     *
-     * @return array<string, \Milpa\Agent\Session>
-     */
-    private function kernelRecords(): array
-    {
-        $file = $this->kernelLedger() ?? '';
-
-        return $this->reading($file)?->sessions() ?? self::sessionsAt($file)?->loadAll() ?? [];
-    }
-
-    /**
-     * Every session the agent's ledger holds, folded by {@see LedgerSession} — the truth the surfaces read.
+     * Every session the agent's ledger holds, folded by {@see LedgerSession}.
      *
      * @return array<string, Summary>
      */
@@ -217,7 +122,7 @@ final class DesktopData
     }
 
     /**
-     * One agent session as the ledger tells it, or `null` when the ledger holds no stream by that id.
+     * One agent session as the ledger tells it, or `null` when absent.
      *
      * @return Summary|null
      */
@@ -226,10 +131,7 @@ final class DesktopData
         return $this->ledgerSessions()[$id] ?? null;
     }
 
-    /**
-     * Whether the current id names a session that EXISTS — in the ledger or in the store. A freshly minted id
-     * names nothing yet, and the page says «No session open» rather than borrowing another session's record.
-     */
+    /** Whether the current id names an existing session in the ledger or store. */
     public function hasSession(): bool
     {
         $id = $this->currentSessionId();
@@ -237,48 +139,8 @@ final class DesktopData
         return $id !== '' && ($this->session($id) !== null || $this->storeRecord($id) !== null);
     }
 
-    /** Look up the booted kernel only when the optional reader is installed. */
-    private function kernel(?string $reader = null): ?Kernel
-    {
-        if ($reader !== null && !class_exists($reader)) {
-            return null;
-        }
-        $kernel = $this->container->has(Kernel::class) ? $this->container->get(Kernel::class) : null;
-
-        return $kernel instanceof Kernel ? $kernel : null;
-    }
-
-    /** Use the agent's read policy where available. Older installations expose only the event store. */
-    private static function sessionsAt(?string $file): ?\Milpa\Agent\SessionStore
-    {
-        if ($file === null || !is_file($file)
-            || !class_exists(\Milpa\Agent\SessionStore::class) || !class_exists(\Milpa\EventStore\FileEventStore::class)) {
-            return null;
-        }
-
-        return new \Milpa\Agent\SessionStore(
-            class_exists(\Milpa\Agent\SessionFile::class)
-                ? \Milpa\Agent\SessionFile::open($file)
-                : new \Milpa\EventStore\FileEventStore($file),
-        );
-    }
-
-    /** The ledger the agent writes: the one handed to the constructor, else the booted app's `var/agent-sessions.jsonl`. */
-    private function ledgerFile(): ?string
-    {
-        return $this->ledgerPath ?? $this->kernelLedger();
-    }
-
-    /** The inbox and budget always read this file, even with a transcript override. */
-    private function kernelLedger(): ?string
-    {
-        $kernel = $this->kernel();
-
-        return $kernel !== null ? $kernel->root() . '/var/agent-sessions.jsonl' : null;
-    }
-
     /**
-     * The persisted Desktop settings (write side, decisions/0483), or an empty array if none saved.
+     * Persisted Desktop settings, or an empty array if none saved.
      *
      * @return array<string, mixed>
      */
@@ -288,179 +150,31 @@ final class DesktopData
     }
 
     /**
-     * The installed capabilities: every booted plugin that declares `#[PluginMetadata]`.
+     * Installed capabilities: every booted plugin declaring `#[PluginMetadata]`.
      *
      * @return list<array{name: string, version: string, type: string, author: string}>
      */
     public function capabilities(): array
     {
-        $out = [];
-        foreach ($this->kernel()?->plugins() ?? [] as $plugin) {
-            // A plugin the kernel booted always declares #[PluginMetadata]; iterating (0 or 1) needs no guard.
-            foreach ((new \ReflectionClass($plugin))->getAttributes(PluginMetadata::class) as $attribute) {
-                $meta = $attribute->newInstance();
-                $out[] = ['name' => $meta->name, 'version' => $meta->version, 'type' => $meta->type, 'author' => $meta->author];
-            }
-        }
-
-        return $out;
+        return $this->house->capabilities();
     }
 
-    /*
-     * NO HAY `capabilityCatalogue()`. Su ÚNICO llamador era la pantalla de capacidades de este paquete,
-     * que se retiró por duplicada: la sección Plugins del panel es nativa de `milpa/admin`, pinta el
-     * mismo catálogo y corre el mismo `capabilities:enable` — y lee el catálogo por su cuenta, desde
-     * `Milpa\AppRuntime\Support\Capabilities::answer()`, que es la autoridad que este método envolvía
-     * (greenhouse decisions/0290).
-     */
-
     /**
-     * The decisions DECLARED GRAPHS are waiting on — the other half of the same inbox.
+     * Decisions declared graphs are waiting on.
      *
-     * A graph parks in an append-only log rather than holding a process, so its question outlives the run
-     * that raised it and can be answered from anywhere. Unlike an agent's parked question, which is answered
-     * in the conversation of its own session, a graph decision is answered HERE: its options are the cases of
-     * the enum its routes were declared with, so the buttons and the machine cannot drift apart.
+     * @return list<array<string, mixed>>
      *
-     * Guarded so an app without `milpa/orchestrator`, or one that declares no graphs, degrades to none.
-     *
-     * ── FOR WHOEVER IS READING (greenhouse decisions/0584) ──────────────────────────────────────────────────────────
-     *
-     * Given the reader, each decision also says which options THAT person may take. This judges nothing: the engine
-     * does, with the rule it refuses an answer by (`choices`, `viewer` — `GraphRuns::pending($viewer)`), and what the
-     * door asks of whoever presses is the door's own operation's (`door`). The reader is handed to the engine the way
-     * the door would hand them when they press — who the panel authenticated, with what the house's ledger says they
-     * hold NOW — so what the card says and what the door does are read from the same place.
-     *
-     * With no reader, a reader the ledger does not know, or an orchestrator that does not say it yet, the rows carry
-     * no judgement and the card paints every option as it always did.
-     *
-     * @return list<array<string, mixed>> each `{graph, instance, question, options, requester}`, and when judged
-     *                                    `choices`, `viewer` and `door`
-     *
-     * @codeCoverageIgnore reads through to GraphRuns; exercised on a booted app, not by the standalone suite
+     * @codeCoverageIgnore reads through to GraphRuns; exercised on a booted app
      */
     public function pendingGraphDecisions(string $principal = ''): array
     {
-        if (!class_exists(\Milpa\Orchestrator\Declaration\GraphRuns::class)
-            || !$this->container->getContainer()->has(\Milpa\Orchestrator\Declaration\GraphRuns::class)) {
-            return [];
-        }
-
-        $runs = $this->container->get(\Milpa\Orchestrator\Declaration\GraphRuns::class);
-
-        if (!$runs instanceof \Milpa\Orchestrator\Declaration\GraphRuns) {
-            return [];
-        }
-
-        $holds = $this->scopesOf($principal);
-        $viewer = $holds === null ? null : $this->viewer($principal, $holds);
-        $door = $viewer === null ? null : $this->doorOf(PanelDoorController::DECIDE, $principal, $holds);
-        $rows = [];
-
-        // An engine that takes no viewer ignores the argument: its rows carry no `choices`, and nothing is judged.
-        foreach ($runs->pending($viewer) as $row) {
-            /** @var list<string> $options */
-            $options = \is_array($row['options'] ?? null) ? array_values(array_filter($row['options'], 'is_string')) : [];
-            $judged = \is_array($row['viewer'] ?? null) && \is_array($row['choices'] ?? null);
-
-            $rows[] = [
-                'graph' => (string) ($row['graph'] ?? ''),
-                'instance' => (string) ($row['instance_id'] ?? ''),
-                'question' => (string) ($row['gate_id'] ?? ''),
-                'options' => $options,
-                'requester' => (string) ($row['requester'] ?? ''),
-            ] + ($judged ? ['choices' => $row['choices'], 'viewer' => $row['viewer'], 'door' => $door] : []);
-        }
-
-        return $rows;
+        return $this->house->pendingGraphDecisions($principal);
     }
 
     /**
-     * What this principal holds NOW, as the house's ledger says it — or null when the house cannot say.
-     *
-     * The same reading the passkey door makes on every request (app-runtime's `PasskeySessionResolver`): the session
-     * proves who is there, the ledger supplies the scopes they hold at this moment.
-     *
-     * @return list<string>|null
-     *
-     * @codeCoverageIgnore reads through to app-runtime's enrollment ledger; exercised on a booted app
-     */
-    private function scopesOf(string $principal): ?array
-    {
-        // Named as strings: milpa/app-runtime is where the ledger lives and this package does not require it.
-        $ledger = 'Milpa\\AppRuntime\\Identity\\FileEnrollmentStore';
-        $line = 'Milpa\\AppRuntime\\Identity\\EnrollmentLine';
-        $kernel = $this->kernel();
-        if ($principal === '' || $kernel === null || !class_exists($ledger) || !class_exists($line)) {
-            return null;
-        }
-        $key = $line::keyOf($principal);
-
-        return $key === null ? null : (new $ledger(rtrim($kernel->root(), '/') . '/storage/identity/enrollments.json'))->scopesFor($key);
-    }
-
-    /**
-     * The reader as the engine judges a caller: who the panel authenticated, and what they hold.
-     *
-     * @param list<string> $holds
-     *
-     * @codeCoverageIgnore builds milpa/orchestrator's Caller; exercised on a booted app
-     */
-    private function viewer(string $principal, array $holds): ?object
-    {
-        $caller = 'Milpa\\Orchestrator\\Declaration\\Caller';
-        if (!class_exists($caller) || !class_exists(\Milpa\Command\InvocationContext::class) || !class_exists(\Milpa\ToolRuntime\Contracts\ToolContext::class)) {
-            return null;
-        }
-
-        // As the HTTP door names whoever presses: the actor it attributes the call to, and the principal it judges.
-        return new $caller(
-            new \Milpa\Command\InvocationContext(actor: 'actor:' . $principal, verified: true, channel: 'web'),
-            \Milpa\ToolRuntime\Contracts\ToolContext::web($principal, $holds),
-        );
-    }
-
-    /**
-     * What a panel door will ask of this reader: the scopes its operation declares, and whether they hold one.
-     *
-     * Null when the app does not offer the operation — the door says that itself when pressed.
-     *
-     * @param list<string> $holds
-     *
-     * @return array{may: bool, needs: list<string>}|null
-     *
-     * @codeCoverageIgnore reads the app's own catalogue; exercised on a booted app
-     */
-    private function doorOf(string $operation, string $principal, array $holds): ?array
-    {
-        $offered = PanelDoorController::offered($this->container, $operation);
-
-        return $offered === null ? null : [
-            'may' => $offered->scopes === [] || \Milpa\ToolRuntime\Contracts\ToolContext::web($principal, $holds)->hasAnyScope($offered->scopes),
-            'needs' => $offered->scopes,
-        ];
-    }
-
-    /**
-     * The decisions inbox: every session that has a question an agent parked, across all sessions.
-     *
-     * The live gate lives in the conversation of the session it belongs to; this is the cross-session
-     * backlog — the durable questions waiting for a human, wherever they were raised. Read from the agent's
-     * {@see \Milpa\Agent\SessionStore} (each session's `->question`), guarded so an app without the agent
-     * package degrades to none rather than failing.
-     *
-     * Each row also names the SEQUENCE the session is parked on, when it is one (greenhouse decisions/0223):
-     * a governed sequence pauses at the step that needs consent, and the card that answers it can then
-     * resume the run — the same `sequence:run` a terminal would call again.
-     *
-     * A PROMOTION'S ROW SAYS WHAT IT LANDS (greenhouse decisions/0628): the files, and the digest its yes covers —
-     * read from the question's own claim, so the card can say that the code is read in the session before answering.
+     * Decisions inbox: every session with a parked agent question across all sessions.
      *
      * @return list<array{session: string, goal: string, question: string, operation: string, reason: string, sequence: string, question_id: string, lands?: list<array{path: string, status: string}>, digest?: string}>
-     *
-     * @see \Milpa\Agent\SessionStore for the authoritative fold
-     *                     (greenhouse evidence/0509), not by the standalone unit suite
      */
     public function pendingDecisions(): array
     {
@@ -468,79 +182,27 @@ final class DesktopData
     }
 
     /**
-     * The sessions of the seats this principal answers for, each with its open refusals (greenhouse decisions/0493).
-     *
-     * A seat's missing scope stays a refusal (decisions/0317); what reaches the panel is the human who enrolled
-     * the seat seeing it, so the decision the resident needs is in front of the one who can make it. The
-     * relation and the judgement are app-runtime's ({@see \Milpa\AppRuntime\Agent\SeatFrontier}): this reads
-     * them, it does not decide them. Guarded so an app without the runtime or the agent store degrades to none.
+     * Sessions of the seats this principal answers for, each with its open refusals.
      *
      * @return list<array{session: string, goal: string, seat: string, refusals: list<array{seq: int, tool: string, plugin: ?string, permission: string}>}>
      */
     public function seatFrontier(string $principal): array
     {
-        return $principal === '' ? [] : ($this->frontier()?->sessionsFor($principal) ?? []);
+        return $this->house->seatFrontier($principal, $this->ledgerFile(), self::$frontier);
     }
 
     /**
-     * Seats and personal refusals consult the same file, including the explicit transcript override.
-     * Supplying the capabilities built here keeps their admissions separate (decision 0590).
-     */
-    private function frontier(): ?\Milpa\AppRuntime\Agent\SeatFrontier
-    {
-        $class = self::$frontier;
-        $kernel = $this->kernel($class);
-        $sessions = $kernel === null ? null : self::sessionsAt($this->ledgerFile());
-
-        return $sessions !== null
-            ? $class::forRoot($kernel->root(), $sessions, self::built($kernel))
-            : null;
-    }
-
-    /**
-     * The capabilities built in this house, as app-runtime reads them — or null when the runtime does not know them.
-     * Named as a string for the same reason the frontier is: this package does not require the runtime.
-     */
-    private static function built(Kernel $kernel): ?object
-    {
-        $class = 'Milpa\\AppRuntime\\Agent\\BuiltCapabilities';
-
-        return class_exists($class) ? $class::of($kernel) : null;
-    }
-
-    /**
-     * The seats this principal answers for — their key, name, scopes and who enrolled them (greenhouse
-     * decisions/0499) — so the person who gave a seat can compare its key with the resident's own.
+     * Seats this principal answers for, with capability holdings when supported.
      *
-     * The relation is app-runtime's (`ResidentSeat::seatsFor`, the line of decisions/0493); an app without the
-     * runtime shows none rather than guessing.
-     *
-     * @return list<array<string, mixed>> each `fingerprint`, `label`, `scopes`, `authorized_by` — and, from a runtime
-     *                                    that knows built capabilities, `admitted` and `unadmitted`
+     * @return list<array<string, mixed>>
      */
     public function seats(string $principal): array
     {
-        // Named as a string: milpa/app-runtime is where the relation lives and this package does not require it.
-        $class = 'Milpa\\AppRuntime\\Identity\\ResidentSeat';
-        $kernel = $principal === '' ? null : $this->kernel($class);
-        if ($kernel === null) {
-            return [];
-        }
-        // WITH WHAT EACH HOLDS, when the runtime can say it (greenhouse decisions/0590, 0597): what persons admitted
-        // to the seat of the capabilities built here, and each scope no admission covers, with its contract.
-        $built = self::built($kernel);
-        // The runtime this package is analysed against may be older — or newer — than the one a house runs, so the
-        // method is asked for at run time, in a way the analyser does not decide from the version it happens to
-        // have installed: an ignore written for one of them broke the gate the day the other was published.
-        if ($built !== null && (new \ReflectionClass($class))->hasMethod('holdings')) {
-            return $class::holdings($kernel->root(), $principal, $built);
-        }
-
-        return $class::seatsFor($kernel->root(), $principal);
+        return $this->house->seats($principal);
     }
 
     /**
-     * The ids of the sessions whose seat this principal answers for — the tasks a panel may open for it.
+     * Session ids whose seat this principal answers for.
      *
      * @return list<string>
      */
@@ -550,65 +212,29 @@ final class DesktopData
     }
 
     /**
-     * The sequences this app declared in `config/sequences.php`, each with the pause it may be parked at.
-     *
-     * A deployment is a list (greenhouse decisions/0223), and the Desktop is where a human authorizes
-     * everything else — so the list is offered here to RUN, and when a step needs consent the run pauses
-     * and the card answers it in place. The session a sequence runs in is the one `sequence:run` derives
-     * from its name, so the card can name it without the run having started.
-     *
-     * Guarded so an app without the runtime's sequences, or without the agent store, degrades to none.
+     * Sequences declared in `config/sequences.php`, paired with any active session pause.
      *
      * @return list<array{name: string, steps: list<string>, session: string, paused: bool, pending_operation: string, pending_question_id: string}>
-     *
-     * @see PendingDecision::inbox() for the corresponding native question
      */
     public function declaredSequences(): array
     {
-        $kernel = $this->kernel(\Milpa\AppRuntime\Sequence\DeclaredSequences::class);
-
-        return $kernel === null ? [] : PendingDecision::sequences(
-            \Milpa\AppRuntime\Sequence\DeclaredSequences::underRoot($kernel->root()),
-            $this->kernelRecords(),
-        );
+        return $this->house->declaredSequences($this->kernelRecords());
     }
 
     /**
-     * The skills the agent carries — each one's name, description, and who may invoke it (greenhouse
-     * decisions/0197). A skill guides judgment; it is not a tool that runs. Read from the same
-     * {@see \Milpa\AppRuntime\Agent\Skill\SkillRegistry} (`<root>/skills/*​/SKILL.md`) the agent reads, so
-     * the human sees exactly what the agent can reach for. Guarded so an app without the runtime degrades to none.
+     * Skills registered by this app.
      *
      * @return list<array{name: string, description: string, model_invocable: bool, user_invocable: bool}>
      *
-     * @codeCoverageIgnore reads through to the app-runtime SkillRegistry; exercised by integration on a booted
-     *                     app (greenhouse evidence/0511), not by the standalone unit suite
+     * @codeCoverageIgnore reads through to app-runtime SkillRegistry; exercised on a booted app
      */
     public function skills(): array
     {
-        $kernel = $this->kernel(\Milpa\AppRuntime\Agent\Skill\SkillRegistry::class);
-        if ($kernel === null) {
-            return [];
-        }
-
-        return array_map(
-            static fn (\Milpa\AppRuntime\Agent\Skill\Skill $skill): array => [
-                'name' => $skill->name,
-                'description' => $skill->description,
-                'model_invocable' => $skill->modelInvocable,
-                'user_invocable' => $skill->userInvocable,
-            ],
-            (new \Milpa\AppRuntime\Agent\Skill\SkillRegistry($kernel->root()))->all(),
-        );
+        return $this->house->skills();
     }
 
     /**
-     * The composer's commands (greenhouse decisions/0202): the house's own — `/goal`, `/mode`, `/help` — plus
-     * every user-invocable skill as `/<skill-name>`. Each command names a governed OPERATION of the house
-     * (`agent:goal`, `agent:mode`, `skill:invoke`) reached over its http projection, and carries the http
-     * METHOD that projection answers to — `POST` for a mutating op, `GET` for a read, none for `/help`, which
-     * runs no operation. The Desktop invents no action. Read through the same {@see self::skills()} seam, so
-     * an app without the runtime still offers the house commands.
+     * Composer commands: house commands plus user-invocable skills.
      *
      * @return list<array{name: string, kind: string, description: string, usage: string, method: string}>
      */
@@ -618,10 +244,7 @@ final class DesktopData
     }
 
     /**
-     * The house's own commands — what the composer offers even when no skill is user-invocable.
-     *
-     * `/goal` and `/mode` are mutating operations (`POST`); `/help` is the composer's own listing and names no
-     * operation (an empty method).
+     * The house's own commands offered even without user-invocable skills.
      *
      * @return list<array{name: string, kind: string, description: string, usage: string, method: string}>
      */
@@ -635,11 +258,7 @@ final class DesktopData
     }
 
     /**
-     * The house commands followed by one `/<name>` per user-invocable skill (a model-only skill is not a
-     * command: the human has no surface for it, greenhouse decisions/0202). A skill runs through
-     * `skill:invoke`, a read projected as `GET`. Only a name the parser can address becomes a command
-     * (`^[a-z0-9-]+$`), and never one that shadows a house command — `/goal` stays the house's whatever a
-     * skill calls itself. Pure, so it is tested with fixtures.
+     * House commands followed by one `/<name>` per valid user-invocable skill.
      *
      * @param list<array{name: string, description: string, model_invocable: bool, user_invocable: bool}> $skills
      *
@@ -665,169 +284,62 @@ final class DesktopData
     }
 
     /**
-     * The specialist agent roles this app declares (greenhouse decisions/0197): each a named authority with
-     * the skills it preloads, the tools it is denied, and what it produces. A role names authority that already
-     * governs; the skills only suggest. Read from the same {@see \Milpa\AppRuntime\Agent\Role\RoleRegistry}
-     * (`<root>/.milpa/agents/*.md`) the `agent:role:list` operation reads. Guarded → none without the runtime.
+     * Specialist agent roles declared by this app.
      *
      * @return list<array{name: string, produces: string, deny: list<string>, skills: list<string>}>
      *
-     * @codeCoverageIgnore reads through to the app-runtime RoleRegistry; exercised by integration on a booted
-     *                     app (greenhouse evidence/0512), not by the standalone unit suite
+     * @codeCoverageIgnore reads through to app-runtime RoleRegistry; exercised on a booted app
      */
     public function roles(): array
     {
-        $kernel = $this->kernel(\Milpa\AppRuntime\Agent\Role\RoleRegistry::class);
-        if ($kernel === null) {
-            return [];
-        }
-
-        $registry = new \Milpa\AppRuntime\Agent\Role\RoleRegistry();
-        $registry->loadFrom($kernel->root() . '/.milpa/agents');
-
-        $out = [];
-        foreach ($registry->all() as $role) {
-            $row = $role->toArray();
-            $out[] = [
-                'name' => is_string($row['name'] ?? null) ? $row['name'] : '',
-                'produces' => is_string($row['produces'] ?? null) ? $row['produces'] : '',
-                'deny' => array_values(array_filter(is_array($row['deny'] ?? null) ? $row['deny'] : [], 'is_string')),
-                'skills' => array_values(array_filter(is_array($row['skills'] ?? null) ? $row['skills'] : [], 'is_string')),
-            ];
-        }
-
-        return $out;
+        return $this->house->roles();
     }
 
     /**
-     * The live screens the agent declared (greenhouse decisions/0197): each served by the live wire at its own
-     * path, previewable with no code deploy. Read from the same {@see \Milpa\AppRuntime\Web\ScreenStore} the
-     * `screen:declare` operation writes. Guarded → none without the live wire.
+     * Live screens declared by this app.
      *
      * @return list<array{name: string, type: string, served_at: string}>
      *
-     * @codeCoverageIgnore reads through to the app-runtime ScreenStore; exercised by integration on a booted
-     *                     app (greenhouse evidence/0512), not by the standalone unit suite
+     * @codeCoverageIgnore reads through to app-runtime ScreenStore; exercised on a booted app
      */
     public function declaredScreens(): array
     {
-        $kernel = $this->kernel(\Milpa\AppRuntime\Web\ScreenStore::class);
-        if ($kernel === null) {
-            return [];
-        }
-        return array_map(
-            static fn (array $row): array => ['name' => $row['name'], 'type' => $row['type'], 'served_at' => $row['servedAt']],
-            \Milpa\AppRuntime\Web\ScreenStore::fromConfig($this->liveConfig(), $kernel->root())->catalogue(),
-        );
+        return $this->house->declaredScreens();
     }
 
-    /** A booted draft service owns review; older hosts keep their active-screen preview. */
+    /** Screen draft review route when ScreenDrafts is registered in the container. */
     public function screenReviewRoute(): ?string
     {
-        return $this->container->has('Milpa\\AppRuntime\\Web\\ScreenDrafts') ? $this->liveRoute() . '/review' : null;
+        return $this->house->screenReviewRoute();
     }
 
-    /** The route the live wire is mounted on (config `live.route`, default `/live`) — the Preview iframe's base. */
+    /** Mounted live wire base route (`live.route`, default `/live`). */
     public function liveRoute(): string
     {
-        $route = $this->liveConfig()['route'] ?? null;
-
-        return \is_string($route) && $route !== '' ? $route : '/live';
-    }
-
-    /** @return array<string, mixed> */
-    private function liveConfig(): array
-    {
-        $live = $this->config()?->get('live');
-
-        return \is_array($live) ? $live : [];
-    }
-
-    /** The same optional typed configuration feeds every Desktop reader. */
-    private function config(): ?Config
-    {
-        $config = $this->container->has(Config::class) ? $this->container->get(Config::class) : null;
-
-        return $config instanceof Config ? $config : null;
+        return $this->house->liveRoute();
     }
 
     /**
-     * WHICH MODEL THIS APP TALKS TO — asked of the authority, and asked of the PROVIDER.
+     * Declared model and endpoint metadata from `AgentEndpoint` (greenhouse decisions/0266).
      *
-     * ── THIS METHOD USED TO RESOLVE, AND IT RESOLVED WRONG ───────────────────────────────────────
-     *
-     * It read `agent.base_url` — a key `AgentKeys` does not declare; the authority reads
-     * `agent.baseUrl` — so it never once saw the value the TURN uses. It fell through to the
-     * environment, and from there to the hardcoded address of a lab machine, a host that stopped resolving
-     * when that machine moved to Tailscale. And it hardcoded `'qwen3.8-27b'` as the model, so every
-     * surface reading it printed a model name whether or not anything was listening.
-     *
-     * `AgentEndpoint` exists for exactly this defect and its docblock had already ruled on it:
-     * a precedence written twice disagreed, a human who configured through the governed path was
-     * told they had configured nothing, and the remedy was that **the surface loses the right to
-     * resolve** — «because patching it would have left THREE copies of the precedence instead of
-     * two» (greenhouse evidence/0165). This package arrived after that rule and made seven
-     * (decisions/0266).
-     *
-     * ── SO IT ASKS, AND IT REPORTS WHAT IT CANNOT SAY ────────────────────────────────────────────
-     *
-     * `model` and `endpoint` are `null` when nobody declared one. NOT a default: a surface that
-     * names a host the reader never chose sends them to fix a machine that was never theirs, which
-     * is how a lab machine's name survived in this file long after it stopped existing.
-     *
-     * IT TOUCHES NOTHING ON THE WIRE. Whether the provider answers is the `agent:model` operation's
-     * question, not this method's — asking costs a round trip that a paint must not pay, measured at
-     * five seconds against a provider that was down, and the operation is what declares that egress.
-     *
-     * WITHOUT THE AUTHORITY INSTALLED it says everything is undeclared rather than inventing. A
-     * Desktop shipped without `milpa/app-runtime` has no governed configuration to read, and «I do
-     * not know» is the only true answer it can give.
+     * This method never reads the nonexistent `agent.base_url` key, never falls back to a lab machine
+     * address, and never hardcodes a default like `qwen3`: unresolved config stays `null`, and the
+     * surface never asks the provider on the wire during paint.
      *
      * @return array{model: null|string, endpoint: null|string, model_from: string, endpoint_from: string}
      */
     public function model(): array
     {
-        $config = $this->config();
-
-        if (!class_exists(AgentEndpoint::class)) {
-            return ['model' => null, 'endpoint' => null, 'model_from' => 'none', 'endpoint_from' => 'none'];
-        }
-
-        return [
-            'model' => AgentEndpoint::model($config),
-            'endpoint' => AgentEndpoint::baseUrl($config),
-            'model_from' => AgentEndpoint::modelSource($config),
-            'endpoint_from' => AgentEndpoint::baseUrlSource($config),
-        ];
+        return $this->house->model();
     }
 
-    /*
-     * NO HAY `modelReach()` AQUÍ, Y ES UNA DECISIÓN.
-     *
-     * Existió unas horas: separaba «lo declarado» de «lo que contesta», que era correcto y sigue
-     * siéndolo. Lo que no era correcto es que viviera aquí. `agent:model` —la operación gobernada—
-     * le pregunta directo a `AgentEndpoint::providerReach()`, así que este método quedó siendo una
-     * SEGUNDA forma de hacer una pregunta, que es exactamente lo que esta rebanada retiró de las
-     * cinco superficies de este paquete (greenhouse decisions/0266).
-     *
-     * Quien quiera saber si el proveedor contesta —el wizard que abre cuando no hay modelo, el chip
-     * del composer— pide la OPERACIÓN. Que además es lo que debe: pasa por la compuerta, declara su
-     * `externality: third_party`, y deja rastro. Un lector propio en este paquete se saltaría las
-     * tres cosas.
-     *
-     * Lo cachó el censo de piezas sin cablear, no yo (decisions/0213).
-     */
-
-
     /**
-     * The app's sessions, read from the on-disk session store (each `*.json` file is one session).
+     * App sessions merged from ledger first, then on-disk session store.
      *
      * @return list<array{id: string, goal: string, state: string}>
      */
     public function sessions(): array
     {
-        // THE LEDGER FIRST (greenhouse evidence/0561): every session the agent ran is listed, whether or not the
-        // Desktop ever wrote a record of its own for it — then the store's records the ledger does not know.
         $out = array_map(static fn (array $record): array => [
             'id' => $record['id'],
             'goal' => $record['goal'] ?: '(no goal recorded)',
@@ -846,12 +358,6 @@ final class DesktopData
         return array_values($this->panelSessionIds === null ? $out : array_intersect_key($out, array_flip($this->panelSessionIds)));
     }
 
-    /** The session the UI selected (a sidebar click posts `?session=<id>`), when it names a real one. */
-    private ?string $selectedId = null;
-
-    /** @var list<string>|null A panel render offers only the authority's recognized tasks. */
-    private ?array $panelSessionIds = null;
-
     /** Select from authenticated server context and share that resolution with composed surfaces. */
     public function selectForPanel(\Milpa\Live\ValueObjects\ComponentContext $context): \Milpa\AgentWorkspace\Admin\PanelSession
     {
@@ -862,11 +368,7 @@ final class DesktopData
         return $selection;
     }
 
-    /**
-     * Select the active session by id. A well-formed id is selected whether the store, the ledger, or nobody
-     * knows it yet: the page binds to the session it was asked for (greenhouse evidence/0561), and what that
-     * session holds is answered by {@see hasSession()} and the readers — never by showing another one's record.
-     */
+    /** Select the active session by id when well-formed. */
     public function select(string $id): void
     {
         if (preg_match('/^[0-9A-Za-z][0-9A-Za-z_:.-]{0,63}$/', $id) === 1) {
@@ -874,22 +376,7 @@ final class DesktopData
         }
     }
 
-    /**
-     * The current session's addressable id — the selected one when a sidebar click chose it, else the first
-     * in the store, else the last the LEDGER started, or '' when there is none. The file name is what the
-     * write side addresses ({@see DesktopStore::updateWorkStatus()}), so it is the id the UI posts back,
-     * not the display id.
-     *
-     * ONE SESSION, TWO STORES (greenhouse decisions/0258, third time in this family). `session()` reads the
-     * AGENT's ledger, and `hasSession()` already accepts an id that only the ledger knows — but naming the
-     * current one asked the SHELL's file store alone. A host that never writes that store (the admin's Agent
-     * section is one: it has no sidebar to select from) got `''` back, so the counters seeded zero while the
-     * ledger held nine turns and a hundred and fifty thousand tokens. This is not a new source: it is the
-     * source the class already reads, asked the question it could always answer.
-     *
-     * The write side fails closed on an id with no file ({@see DesktopStore::updateWorkStatus()} returns
-     * false), so naming a ledger-only session costs nothing it was not already costing.
-     */
+    /** Current session's addressable id: selected, first store file, last ledger stream, or ''. */
     public function currentSessionId(): string
     {
         if ($this->selectedId !== null) {
@@ -897,15 +384,11 @@ final class DesktopData
         }
         $files = $this->sessionFiles();
 
-        // With no store record, the last ledger key names the most recently opened stream.
         return $files === [] ? (string) array_key_last($this->ledgerSessions()) : basename($files[0], '.json');
     }
 
     /**
-     * The current session's counters (turns, steps, tokens, tool calls) — from the session, else derived.
-     *
-     * The ledger's `working` is split by asking the process (greenhouse decisions/0513 §3): `working` while a run
-     * holds the session's lease, `interrupted` when nobody does. A house whose runtime keeps no lease stays `working`.
+     * Current session's counters (`turns`, `steps`, `tokens`, `tool_calls`, `state`).
      *
      * @return array{turns: int, steps: int, tokens: int, tool_calls: int, state: string}
      */
@@ -935,35 +418,23 @@ final class DesktopData
         ];
     }
 
-    /**
-     * Whether a process is running session `$id` right now: its lease, asked of `milpa/app-runtime`'s `RunLease`
-     * (greenhouse decisions/0513 §3) — or null when this house's runtime keeps no lease and nothing can be said.
-     */
+    /** Whether a process currently holds the run lease for session `$id`, or null when unavailable. */
     public function running(string $id): ?bool
     {
-        $kernel = $this->kernel();
-        $held = [self::$runLease, 'held'];
-        if ($id === '' || $kernel === null || !\is_callable($held)) {
-            return null;
-        }
-
-        return (bool) $held($kernel->root(), $id);
+        return $this->house->running($id, self::$runLease);
     }
 
     /**
      * Name the class that answers whether a session's run is alive — null restores the runtime's.
      *
-     * @internal a seam for tests: the lease is the runtime's, and a suite must be able to hold one without it
+     * @internal
      */
     public static function useRunLease(?string $class): void
     {
         self::$runLease = $class ?? self::RUN_LEASE;
     }
 
-    /**
-     * The mode the composer's next turn carries (greenhouse decisions/0513 §4): the one the open session recorded —
-     * `session.started`, then `session.mode_changed` — else the saved setting, else the mode that asks.
-     */
+    /** Permission mode for the composer's next turn: recorded on session, else saved setting, else `ask`. */
     public function mode(): string
     {
         $recorded = $this->session($this->currentSessionId())['mode'] ?? '';
@@ -976,22 +447,15 @@ final class DesktopData
     }
 
     /**
-     * The context window usage (wireframe 3a): tokens used, the window size, and derived percent/free.
-     *
-     * The window is the one the run OBEYED — the last `session.window_composed` its legs recorded (greenhouse
-     * decisions/0513 §5) — else what a human declared, by the key the runtime reads (`agent.contextTokens`, then
-     * `MILPA_AGENT_CONTEXT_TOKENS`). Nothing else: `0` means unknown, and no percentage is computed over a number
-     * nobody said. Painting never asks the provider (decisions/0266).
+     * Context window usage (`tokens`, `window`, `used_pct`, `free`).
      *
      * @return array{tokens: int, window: int, used_pct: int, free: int}
      */
     public function context(): array
     {
-        // What the context holds is the LAST call's prompt — the ledger's `prompt_tokens` — not the session's
-        // total spend; the store's file never knew the difference.
         $record = $this->session($this->currentSessionId());
         $tokens = $record['context_tokens'] ?? $this->counters()['tokens'];
-        $window = $record['window'] ?? $this->declaredWindow();
+        $window = $record['window'] ?? $this->house->declaredWindow();
 
         return [
             'tokens' => $tokens,
@@ -1001,22 +465,8 @@ final class DesktopData
         ];
     }
 
-    /** The window a human declared, as the runtime reads it — or 0 when nobody did. */
-    private function declaredWindow(): int
-    {
-        $declared = $this->config()?->get('agent.contextTokens');
-        if ((\is_int($declared) || (\is_string($declared) && ctype_digit($declared))) && (int) $declared > 0) {
-            return (int) $declared;
-        }
-
-        $environment = getenv('MILPA_AGENT_CONTEXT_TOKENS');
-
-        return \is_string($environment) && ctype_digit($environment) ? (int) $environment : 0;
-    }
-
     /**
-     * The house's closure verdict on the current session's last leg, or `null` when it recorded none — or a
-     * later request reopened the work (greenhouse decisions/0509 §7).
+     * House's closure verdict on the current session's last leg, or null.
      *
      * @return Verdict|null
      */
@@ -1026,14 +476,12 @@ final class DesktopData
     }
 
     /**
-     * The current session's work board items.
+     * Current session's work board items.
      *
      * @return list<array{title: string, status: string, origin: string, draggable: bool}>
      */
     public function work(): array
     {
-        // The agent's todos ARE the work board of its session; their status is the agent's fact, so a card
-        // from the ledger is not dragged — the store's own cards still are.
         $record = $this->session($this->currentSessionId());
         if ($record !== null) {
             return array_map(static fn (array $item): array => $item + ['draggable' => false], $record['work']);
@@ -1050,13 +498,12 @@ final class DesktopData
     }
 
     /**
-     * The audit facts — the shared event log's events, in order, each with its seq.
+     * Audit facts — session ledger activity when available, else shell event log.
      *
      * @return list<array{seq: int, type: string, data: string}>
      */
     public function audit(): array
     {
-        // The named session's own facts, when the ledger holds it; the shell's log otherwise.
         return $this->session($this->currentSessionId())['activity'] ?? array_map(static fn (array $entry): array => [
             'seq' => $entry['id'],
             'type' => $entry['event']->type,
@@ -1065,22 +512,13 @@ final class DesktopData
     }
 
     /**
-     * Where the token budget goes, by category — so a human can SEE and debug it (greenhouse decisions/0196).
-     *
-     * The provider reports a real TOTAL (decisions/0192), but not how it splits; this estimates the weight of
-     * each part of the composed window (summary / current state / turns …) from its content length, the same
-     * "≈ length/4" the TUI uses. The agent runs under a MINTED id (`run-…`), separate from the DesktopStore
-     * session id, so the caller passes the agent session the browser drove (the `milpa_agent_sid` cookie).
-     * Read from the agent's own store, guarded so an app without it degrades to none.
+     * Estimated token budget breakdown by window message class.
      *
      * @return list<array{class: string, messages: int, est_tokens: int}>
-     *
-     * @see \Milpa\Agent\SessionStore for the authoritative fold
-     *                     (greenhouse evidence/0510), not by the standalone unit suite
      */
     public function tokenBudget(string $agentSessionId = ''): array
     {
-        $session = $agentSessionId === '' ? null : self::sessionsAt($this->kernelLedger())?->load($agentSessionId);
+        $session = $agentSessionId === '' ? null : HouseCatalogReader::sessionsAt($this->kernelLedger())?->load($agentSessionId);
         $byClass = [];
         foreach ($session?->classifiedWindow() ?? [] as $message) {
             $class = $message['class'];
@@ -1093,7 +531,7 @@ final class DesktopData
     }
 
     /**
-     * The whole snapshot the Desktop reads.
+     * Whole snapshot read by the Desktop.
      *
      * @return array{
      *     capabilities: list<array{name: string, version: string, type: string, author: string}>,
@@ -1120,6 +558,60 @@ final class DesktopData
         ];
     }
 
+    /**
+     * Files a promotion's claim says it lands and the digest its approval covers.
+     *
+     * @param array<mixed> $claim
+     *
+     * @return array{lands?: list<array{path: string, status: string}>, digest?: string}
+     */
+    public static function whatItLands(array $claim): array
+    {
+        if (!\is_array($claim['lands'] ?? null)) {
+            return [];
+        }
+        $lands = [];
+        foreach ($claim['lands'] as $file) {
+            if (\is_array($file) && \is_string($file['path'] ?? null)) {
+                $lands[] = ['path' => $file['path'], 'status' => \is_string($file['status'] ?? null) ? $file['status'] : ''];
+            }
+        }
+
+        return ['lands' => $lands, 'digest' => \is_string($claim['digest'] ?? null) ? $claim['digest'] : ''];
+    }
+
+    private function reading(string $file): ?DesktopLedger
+    {
+        clearstatcache(true, $file);
+        if ($file === '' || !class_exists(\Milpa\Agent\SessionFile::class) || ($stat = @stat($file)) === false) {
+            return null;
+        }
+        $version = [$stat['dev'], $stat['ino'], $stat['size'], $stat['mtime'], $stat['ctime']];
+        $previous = $this->readings[$file] ?? null;
+
+        return $this->readings[$file] = $previous?->version === $version ? $previous : new DesktopLedger($file, $version);
+    }
+
+    /** @return array<string, \Milpa\Agent\Session> */
+    private function kernelRecords(): array
+    {
+        $file = $this->kernelLedger() ?? '';
+
+        return $this->reading($file)?->sessions() ?? HouseCatalogReader::sessionsAt($file)?->loadAll() ?? [];
+    }
+
+    private function ledgerFile(): ?string
+    {
+        return $this->ledgerPath ?? $this->kernelLedger();
+    }
+
+    private function kernelLedger(): ?string
+    {
+        $kernel = $this->house->kernel();
+
+        return $kernel !== null ? $kernel->root() . '/var/agent-sessions.jsonl' : null;
+    }
+
     /** @return list<string> */
     private function sessionFiles(): array
     {
@@ -1133,14 +625,11 @@ final class DesktopData
     private function currentSession(): array
     {
         $id = $this->currentSessionId();
+
         return $id === '' ? [] : ($this->session($id) ?? $this->storeRecord($id) ?? []);
     }
 
-    /**
-     * The store's own record for an id, or `null` when it wrote none.
-     *
-     * @return array<string, mixed>|null
-     */
+    /** @return array<string, mixed>|null */
     private function storeRecord(string $id): ?array
     {
         $file = rtrim($this->sessionsPath, '/') . '/' . $id . '.json';
@@ -1154,30 +643,7 @@ final class DesktopData
         $raw = is_file($file) ? (string) file_get_contents($file) : '';
         $decoded = $raw === '' ? null : json_decode($raw, true);
 
-        return is_array($decoded) ? $decoded : [];
-    }
-
-    /**
-     * The files a promotion's claim says it lands, and the digest its yes covers, or nothing when the claim is not
-     * a promotion's (greenhouse decisions/0628).
-     *
-     * @param array<mixed> $claim
-     *
-     * @return array{lands?: list<array{path: string, status: string}>, digest?: string}
-     */
-    public static function whatItLands(array $claim): array
-    {
-        if (! \is_array($claim['lands'] ?? null)) {
-            return [];
-        }
-        $lands = [];
-        foreach ($claim['lands'] as $file) {
-            if (\is_array($file) && \is_string($file['path'] ?? null)) {
-                $lands[] = ['path' => $file['path'], 'status' => \is_string($file['status'] ?? null) ? $file['status'] : ''];
-            }
-        }
-
-        return ['lands' => $lands, 'digest' => \is_string($claim['digest'] ?? null) ? $claim['digest'] : ''];
+        return \is_array($decoded) ? $decoded : [];
     }
 
     private function str(mixed $value): string
