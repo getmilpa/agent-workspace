@@ -3,6 +3,13 @@
 All notable changes to milpa/desktop-app are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.97.2](https://github.com/getmilpa/agent-workspace/compare/v0.97.1...v0.97.2) (2026-12-25)
+
+
+### Performance Improvements
+
+* **ci:** batch PHP lint, run static checks in parallel, and clear dangling JS test timers ([#169](https://github.com/getmilpa/agent-workspace/issues/169)) ([f809d35](https://github.com/getmilpa/agent-workspace/commit/f809d35176478e68f6968ca69a1fad8a6a28dcc2))
+
 ## [0.97.1](https://github.com/getmilpa/agent-workspace/compare/v0.97.0...v0.97.1) (2026-12-22)
 
 
