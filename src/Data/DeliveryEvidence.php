@@ -102,6 +102,9 @@ final readonly class DeliveryEvidence
     {
         $operation = current(array_filter($operations, static fn ($op) => $op->name === $name))
             ?: throw new \DomainException('SDK evidence operation unavailable');
+        if (!\is_callable($operation->handler)) {
+            throw new \DomainException('SDK evidence operation unavailable');
+        }
 
         return ($operation->handler)($input);
     }

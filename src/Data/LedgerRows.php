@@ -44,7 +44,7 @@ final class LedgerRows
             $row = self::decode($line, $codec);
             $complete = $complete && self::native($row);
             $stream = $row['stream_id'] ?? null;
-            if (\is_string($stream) && str_starts_with($stream, LedgerSession::PREFIX)) {
+            if (\is_array($row) && \is_string($stream) && str_starts_with($stream, LedgerSession::PREFIX)) {
                 yield substr($stream, \strlen(LedgerSession::PREFIX)) => $row;
             }
         }
