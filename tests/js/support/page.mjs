@@ -12,6 +12,7 @@
  * take a component's factory, give it the `$store` and `$root` Alpine would, and RUN it.
  */
 import { readFileSync } from 'node:fs';
+import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -463,7 +464,12 @@ export function page({ elements = {}, tree = null, catalog = CATALOG, signals = 
       setItem: (k, v) => { storage[k] = String(v); },
       removeItem: (k) => { delete storage[k]; },
     },
-    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    // Keep page timers live through assertions, then dismiss any pending copy and save indicators.
+    setTimeout(fn, ms) {
+      const timer = setTimeout(fn, ms);
+      after(() => clearTimeout(timer));
+      return timer;
+    },
     // `URL` and `URLSearchParams` are globals in every browser, and a module that keeps a host's other
     // query params needs them. Their absence here made the harness easier than the browser, which
     // hides exactly the code the browser would run (greenhouse decisions/0273).
