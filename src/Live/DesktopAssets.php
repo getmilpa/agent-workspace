@@ -228,7 +228,7 @@ final class DesktopAssets
      */
     public static function path(string $file): ?string
     {
-        if (preg_match('/^([a-z0-9-]+)\.(css|js)$/', $file, $m) !== 1) {
+        if (preg_match('/^([a-z0-9-]+)\.(css|js)$/D', $file, $m) !== 1) {
             return null;
         }
         [, $component, $extension] = $m;

@@ -32,7 +32,10 @@ final class AMeterIsAsWideAsWhatItSaysTest extends TestCase
     #[TestWith([-3, '0%'])]
     #[TestWith([42, '42%'])]
     #[TestWith([250, '100%'])]
-    public function testTheFillNeverLeavesItsTrack(int $percent, string $width): void
+    #[TestWith([12.5, '12.5%'])]
+    #[TestWith([\NAN, '0%'])]
+    #[TestWith([\INF, '0%'])]
+    public function testTheFillNeverLeavesItsTrack(int|float $percent, string $width): void
     {
         self::assertSame('<svg class="a&quot;b" width="' . $width . '" aria-hidden="true"></svg>', Meter::fill('a"b', $percent));
     }

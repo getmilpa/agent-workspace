@@ -85,7 +85,7 @@ final class AssetsController
         $body = $path !== null && is_file($path) ? (string) file_get_contents($path) : '';
 
         if ($body === '') {
-            return new Response(404, ['Content-Type' => 'text/plain; charset=utf-8'], 'not found');
+            return new Response(404, ['Content-Type' => 'text/plain; charset=utf-8', 'X-Content-Type-Options' => 'nosniff'], 'not found');
         }
 
         return new Response(
@@ -93,6 +93,7 @@ final class AssetsController
             [
                 'Content-Type' => str_ends_with($file, '.js') ? 'application/javascript; charset=utf-8' : 'text/css; charset=utf-8',
                 'Cache-Control' => self::BEHAVIOUR_CACHE,
+                'X-Content-Type-Options' => 'nosniff',
             ],
             $body,
         );

@@ -135,7 +135,8 @@ final class Tabs
             // one truth, no imperative JS and no `$store` reached into from the markup.
             $out .= sprintf(
                 '<button class="mui-tabs__tab" role="tab" type="button" data-tab="%s" @click="choose" :aria-selected="chosen" aria-selected="%s">%s</button>',
-                $key,
+                // A subscriber may add a tab: its key is text here, like its label.
+                htmlspecialchars($key, ENT_QUOTES),
                 $key === $active ? 'true' : 'false',
                 // A subscriber may hand a literal `label`; the panes this surface declares carry a
                 // catalog `title` instead, so the tablist answers in the page's language.

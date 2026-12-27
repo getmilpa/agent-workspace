@@ -226,11 +226,13 @@ final class DeclaredViewsTest extends TestCase
         foreach ([$css, $js] as $response) {
             self::assertSame(AssetsController::BEHAVIOUR_CACHE, $response->getHeaderLine('Cache-Control'));
             self::assertStringNotContainsString('immutable', $response->getHeaderLine('Cache-Control'));
+            self::assertSame('nosniff', $response->getHeaderLine('X-Content-Type-Options'), 'a browser takes it as the type it says, or not at all');
         }
 
         // Anything the map does not name is a 404 — never a guess at a path, never a traversal.
-        foreach (['desktop-user-message.js', 'desktop-task.js', 'unknown.css', '../../composer.json', 'desktop-guard.css', 'desktop-turn.css', 'desktop-guard'] as $refused) {
+        foreach (['desktop-user-message.js', 'desktop-task.js', 'unknown.css', '../../composer.json', 'desktop-guard.css', 'desktop-turn.css', 'desktop-guard', "desktop-guard.js\n"] as $refused) {
             self::assertSame(404, $serve($refused)->getStatusCode(), $refused . ' is refused');
+            self::assertSame('nosniff', $serve($refused)->getHeaderLine('X-Content-Type-Options'), $refused);
         }
         // And a request that carries no route result at all.
         self::assertSame(404, $controller->component(new ServerRequest('GET', DesktopAssets::BASE))->getStatusCode());

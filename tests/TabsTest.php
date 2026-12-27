@@ -72,6 +72,23 @@ final class TabsTest extends TestCase
         self::assertStringContainsString(htmlspecialchars('"active":"work"'), $html, 'the factory is told which tab the server painted');
     }
 
+    /** A plugin may add a tab, and its key is text like its label: it never closes the attribute it is written in. */
+    public function testTheKeyOfATabAPluginAddsIsTextAndNotMarkup(): void
+    {
+        $events = new EventDispatcher(new NullLogger());
+        $events->subscribe(Tabs::BEFORE_RENDER, static function (string $n, array $p): void {
+            $p['tabs']->props['tabs'] = [['key' => 'a"><img src=x onerror=alert(1)>', 'label' => '<b>mine</b>'], ['key' => 'notes', 'label' => 'Notes']];
+            $p['tabs']->props['activeTab'] = 'notes';
+        });
+
+        $html = (new Tabs('secret', $events))->render();
+
+        self::assertStringContainsString('data-tab="a&quot;&gt;&lt;img src=x onerror=alert(1)&gt;" @click="choose"', $html);
+        self::assertStringNotContainsString('<img', $html);
+        self::assertStringNotContainsString('<b>', $html);
+        self::assertStringContainsString('data-tab="notes" @click="choose" :aria-selected="chosen" aria-selected="true">Notes', $html, 'control: an ordinary key is what it was');
+    }
+
     public function testTheComponentSelectActionDeclaresTheTabSignal(): void
     {
         $contract = TabsComponent::contract();
