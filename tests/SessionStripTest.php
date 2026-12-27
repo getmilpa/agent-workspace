@@ -37,7 +37,7 @@ final class SessionStripTest extends TestCase
     {
         $html = (new SessionStrip('secret'))->render();
 
-        self::assertStringContainsString('<div class="milpa-session-strip" id="milpa-session-strip" role="region" aria-label="Session" data-milpa-runtime="alpine" data-milpa-component="desktop-session-strip" data-milpa-component-id="session-strip" x-data>', $html);
+        self::assertStringContainsString('<div class="milpa-session-strip" id="milpa-session-strip" role="region" aria-label="Session" data-milpa-component="desktop-session-strip" data-milpa-component-id="session-strip">', $html);
         self::assertStringContainsString('data-milpa-state="session-strip"', $html);
         self::assertStringContainsString('security="signed"', $html);
         // No session: the goal line and the picker say so; the «New session» control is the shell's hook.

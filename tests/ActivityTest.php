@@ -44,7 +44,7 @@ final class ActivityTest extends TestCase
         // grid items of the pane — is a rule in desktop-activity.css now, and the prepending of live facts
         // is the `desktopActivity` factory's, not the page's.
         self::assertStringContainsString('class="milpa-activity"', $html);
-        self::assertStringContainsString('x-data="desktopActivity()"', $html);
+        self::assertStringContainsString('x-data="desktopActivity"', $html);
         self::assertStringNotContainsString('style="display:contents"', $html);
     }
 

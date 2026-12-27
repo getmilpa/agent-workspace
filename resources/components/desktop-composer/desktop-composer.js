@@ -6,7 +6,7 @@
  *
  * Declared by the composer's renderer through DeclaresClientAssets and emitted, once, by
  * `LiveBoot::html()`. It registers ONE Alpine factory, `desktopComposer`, which the bar binds with
- * `x-data="desktopComposer()"`, and it owns everything inside that bar:
+ * `x-data="desktopComposer"`, and it owns everything inside that bar:
  *
  *   - the FIELD. It is a milpa/live component (`milpaField`), so setting its text is an INTERACTION with
  *     the component's own data — `reset('')` to clear, `change(text)` to fill a command in — never the
@@ -123,6 +123,36 @@
       get working() {
         return this.$store.milpa['session.working'] === true;
       },
+
+      /*
+       * What the bar's markup says by NAME (greenhouse decisions/0675): Alpine's CSP build reads a name and evaluates
+       * nothing. Each one still reads its signal inside the effect; what differs per element is in that element's `data-*`.
+       */
+      /** Send, or stop: the one button is whichever the turn needs. */
+      sendOrStop: function () { return this.working ? this.stop() : this.send(); },
+      get sendGlyph() { return this.working ? '■' : '↑'; },
+      get sendLabel() { return this.working ? tr('composer.stop') : tr('composer.send'); },
+      get sendDisabled() { return !this.working && !this.$store.milpa['composer.draft']; },
+      get countersText() { return this.$store.milpa['session.counters']; },
+      get usageText() { return this.$store.milpa['context.usage']; },
+      get modeText() { return this.$store.milpa['composer.mode.label']; },
+      get modelText() { return this.$store.milpa['agent.model.label']; },
+      get menuClosed() { return !this.menuOpen; },
+      get menuExpanded() { return this.menuOpen ? 'true' : 'false'; },
+      get modelMenuClosed() { return !this.modelMenuOpen; },
+      get modelMenuExpanded() { return this.modelMenuOpen ? 'true' : 'false'; },
+      /** The transport is anything but live: updates arrive on a poll. */
+      get degraded() { return this.$store.milpa['conn.state'] !== 'live'; },
+      /** Whether some other panel, or none, is the open one. */
+      panelHidden: function () { return this.$store.milpa['composer.panel'] !== this.$el.getAttribute('data-panel-for'); },
+      /** The chip of a panel opens it, and closes it when it is the open one. */
+      togglePanel: function () {
+        var panel = this.$el.getAttribute('data-open-panel');
+        this.$store.milpa['composer.panel'] = this.$store.milpa['composer.panel'] === panel ? '' : panel;
+      },
+      /** The mark on the menu's option in effect; `false` takes the attribute off the others. */
+      modeCurrent: function () { return this.isMode(this.$el.getAttribute('data-mode')) ? 'true' : false; },
+      pickMode: function () { this.pick(this.$el.getAttribute('data-mode')); },
 
       /**
        * Set the field's text THROUGH its component: `reset('')` clears value, dirty, touched and error;

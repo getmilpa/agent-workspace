@@ -91,7 +91,7 @@ final class ScreenPreview
 
         return '<div class="view milpa-screens" data-view="preview" data-milpa-runtime="alpine"'
             . ' data-milpa-component="desktop-screens" data-milpa-component-id="' . self::COMPONENT_ID . '"'
-            . ' x-data="desktopScreens()" @click="onClick($event)" @keydown="onKey($event)"'
+            . ' x-data="desktopScreens" @click="onClick" @keydown="onKey"'
             . ScreenVisibility::attr($props) . '>'
             . '<p class="milpa-screens__intro">' . $this->tr('screens.intro') . '</p>'
             . (\is_string($props['reviewRoute'] ?? null) ? '<p><button type="button" class="mui-btn mui-btn--primary" data-screen-name="" data-screen-src="' . htmlspecialchars($props['reviewRoute'], ENT_QUOTES) . '">' . $this->tr('screens.drafts') . '</button></p>' : '')

@@ -19,6 +19,8 @@ use Milpa\AgentWorkspace\I18n\Catalog;
 use Milpa\Interfaces\Event\MilpaEventDispatcherInterface;
 use Milpa\Live\Security\HmacStateSigner;
 use Milpa\Live\Security\SignedXhtmlStateTransferCodec;
+use Milpa\Live\Support\AlpineBinding;
+use Milpa\Live\Support\Html;
 use Milpa\Live\Transport\XhtmlStateTransferCodec;
 use Milpa\Live\ValueObjects\ComponentContext;
 use Milpa\Live\ValueObjects\StateSnapshot;
@@ -115,7 +117,7 @@ final class Tabs
         // A DECLARED VIEW (greenhouse decisions/0211): the look is `desktop-tabs.css`, the behaviour is the
         // `desktopTabs` factory of `desktop-tabs.js` — both declared by the renderer, neither inline.
         return '<div class="mui-tabs milpa-tabs" role="tablist" data-milpa-runtime="alpine" data-milpa-component="desktop-tabs" data-milpa-component-id="' . self::COMPONENT_ID . '"'
-            . ' x-data="desktopTabs({ signal: \'' . TabsComponent::TAB_SIGNAL . '\', active: \'' . htmlspecialchars($active, ENT_QUOTES) . '\' })">'
+            . ' ' . Html::attrs(AlpineBinding::scope('desktopTabs', ['signal' => TabsComponent::TAB_SIGNAL, 'active' => $active])) . '>'
             . $this->tabButtons($tabs, $active)
             . '</div>';
     }
@@ -132,9 +134,7 @@ final class Tabs
             // switch), the panes and the composer dock read the same signal, and aria-selected tracks it —
             // one truth, no imperative JS and no `$store` reached into from the markup.
             $out .= sprintf(
-                '<button class="mui-tabs__tab" role="tab" type="button" data-tab="%s" @click="select(\'%s\')" :aria-selected="isActive(\'%s\')" aria-selected="%s">%s</button>',
-                $key,
-                $key,
+                '<button class="mui-tabs__tab" role="tab" type="button" data-tab="%s" @click="choose" :aria-selected="chosen" aria-selected="%s">%s</button>',
                 $key,
                 $key === $active ? 'true' : 'false',
                 // A subscriber may hand a literal `label`; the panes this surface declares carry a

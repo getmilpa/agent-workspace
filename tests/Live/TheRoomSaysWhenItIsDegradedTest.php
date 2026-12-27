@@ -46,7 +46,11 @@ final class TheRoomSaysWhenItIsDegradedTest extends TestCase
 
         self::assertStringContainsString('composer-degraded', $html);
         self::assertStringContainsString('updates arrive on a poll', $html);
-        self::assertStringContainsString("conn.state'] !== 'live'", $html, 'bound to the transport, not to a probe');
+        self::assertStringContainsString(
+            "get degraded() { return this.\$store.milpa['conn.state'] !== 'live'; }",
+            (string) file_get_contents(\dirname(__DIR__, 2) . '/resources/components/desktop-composer/desktop-composer.js'),
+            'bound to the transport, not to a probe',
+        );
     }
 
     /**
@@ -56,7 +60,7 @@ final class TheRoomSaysWhenItIsDegradedTest extends TestCase
     public function testItIsHiddenWhileTheHubIsLive(): void
     {
         self::assertMatchesRegularExpression(
-            '/<p class="composer-degraded"[^>]*x-show="[^"]*conn\.state[^"]*"/',
+            '/<p class="composer-degraded"[^>]*x-show="degraded"/',
             $this->markup(),
             'it must be conditional, not always painted',
         );

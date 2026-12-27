@@ -95,7 +95,7 @@ final class MessagePrototypes
     {
         $markup = '<div class="msg msg--user" data-milpa-component="desktop-user-message" data-milpa-component-id="user-message">'
             . '<div><span class="msg__meta">you · now</span>'
-            . '<p data-user-body style="margin:var(--space-2) 0 0;font-size:var(--text-sm);white-space:pre-wrap"></p></div></div>';
+            . '<p data-user-body></p></div></div>';
 
         return $this->wrap(new UserMessageComponent(), 'user-message', $markup, self::USER_BEFORE, self::USER_AFTER, self::USER_KEY);
     }
@@ -117,7 +117,7 @@ final class MessagePrototypes
     {
         $markup = '<div class="msg msg--task" data-milpa-component="desktop-task" data-milpa-component-id="task">'
             . '<div><span class="msg__mark">+</span><span class="msg__title" data-task-title></span>'
-            . '<span class="mui-badge" data-task-status style="margin-inline-start:auto">todo</span></div></div>';
+            . '<span class="mui-badge" data-task-status>todo</span></div></div>';
 
         return $this->wrap(new TaskComponent(), 'task', $markup, self::TASK_BEFORE, self::TASK_AFTER, self::TASK_KEY);
     }

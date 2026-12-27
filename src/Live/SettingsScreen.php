@@ -191,7 +191,7 @@ final class SettingsScreen
         // answered, Discard reloads the persisted values, and the theme buttons set the SHARED `ui.theme`
         // signal the topbar's module owns, so there is one theme, not two.
         return '<div class="view milpa-settings" data-view="settings" data-milpa-runtime="alpine"'
-            . ' data-milpa-component="desktop-settings" data-milpa-component-id="' . self::COMPONENT_ID . '" x-data="desktopSettings()"' . ScreenVisibility::attr($props) . '>'
+            . ' data-milpa-component="desktop-settings" data-milpa-component-id="' . self::COMPONENT_ID . '" x-data="desktopSettings"' . ScreenVisibility::attr($props) . '>'
             . '<div class="milpa-settings__grid">'
             . $this->modelCard($e((string) ($props['endpoint'] ?? '')))
             . $this->autonomyCard()
@@ -247,7 +247,7 @@ final class SettingsScreen
             . '<input id="set-end" class="mui-input milpa-settings__mono" value="' . $endpoint . '">'
             . '<span class="mui-field__hint">' . $this->t('settings.model.endpoint_hint') . '</span>'
             . '<button type="button" class="mui-btn mui-btn--sm milpa-settings__key-save" data-declare-endpoint'
-            . ' @click="declareEndpoint()">' . $this->t('settings.model.endpoint.save') . '</button>'
+            . ' @click="declareEndpoint">' . $this->t('settings.model.endpoint.save') . '</button>'
             . '</div>';
     }
 
@@ -276,14 +276,14 @@ final class SettingsScreen
 
         return '<div class="mui-field milpa-settings__model" data-model-state="' . ($declared === '' ? 'absent' : 'declared') . '">'
             . '<label class="mui-field__label" for="set-model">' . $this->t('settings.model.model') . '</label>'
-            . '<span class="mui-select-wrap"><select id="set-model" class="mui-select" @change="declareModel()">' . $option . '</select></span>'
+            . '<span class="mui-select-wrap"><select id="set-model" class="mui-select" @change="declareModel">' . $option . '</select></span>'
             . '<span class="mui-field__hint">' . $this->t('settings.model.model_hint') . '</span>'
             // THE ACT THAT EXISTS WHEN THERE IS NOTHING TO CHANGE (greenhouse decisions/0542): with one model served,
             // «Find models» leaves it as the only option, already selected, and `change` can never fire.
             . '<button type="button" class="mui-btn mui-btn--sm milpa-settings__key-save" data-declare-model'
-            . ' @click="declareModel()">' . $this->t('settings.model.model.save') . '</button>'
+            . ' @click="declareModel">' . $this->t('settings.model.model.save') . '</button>'
             . '<button type="button" class="mui-btn mui-btn--sm milpa-settings__key-save" data-find-models'
-            . ' @click="findModels()">' . $this->t('settings.model.model.find') . '</button>'
+            . ' @click="findModels">' . $this->t('settings.model.model.find') . '</button>'
             . '</div>';
     }
 
@@ -371,11 +371,11 @@ final class SettingsScreen
             . '<input id="set-key" class="mui-input milpa-settings__mono" type="password" autocomplete="off"'
             . ' placeholder="' . $this->t($held ? 'settings.model.key.replace' : 'settings.model.key.placeholder') . '">'
             . '<span class="mui-field__hint">' . $this->t($held ? 'settings.model.key.held' : 'settings.model.key.hint') . '</span>'
-            // The verb, not a listener: the screen's root carries `x-data="desktopSettings()"`, so the
+            // The verb, not a listener: the screen's root carries `x-data="desktopSettings"`, so the
             // button asks the module the same way Save does — one runtime, no second wiring
             // (greenhouse decisions/0273: a surface owns the controls it prints).
             . '<button type="button" class="mui-btn mui-btn--sm milpa-settings__key-save" data-declare-key'
-            . ' @click="declareKey()">' . $this->t('settings.model.key.save') . '</button>'
+            . ' @click="declareKey">' . $this->t('settings.model.key.save') . '</button>'
             . '</div>';
     }
 
@@ -453,9 +453,9 @@ final class SettingsScreen
     {
         return '<div class="mui-cluster milpa-settings__actions">'
             . '<span id="milpa-settings-saved" class="mui-badge mui-badge--success" hidden'
-            . ' x-text="savedText" :hidden="!saved" :class="{ \'mui-badge--success\': savedOk, \'mui-badge--warning\': !savedOk }">' . $savedLabel . '</span>'
-            . '<button type="button" class="mui-btn" id="milpa-discard" @click="discard()">' . $this->t('settings.discard') . '</button>'
-            . '<button type="button" class="mui-btn mui-btn--primary" id="milpa-save-settings" @click="save()">' . $this->t('settings.save') . '</button>'
+            . ' x-text="savedText" :hidden="savedHidden" :class="savedClass">' . $savedLabel . '</span>'
+            . '<button type="button" class="mui-btn" id="milpa-discard" @click="discard">' . $this->t('settings.discard') . '</button>'
+            . '<button type="button" class="mui-btn mui-btn--primary" id="milpa-save-settings" @click="save">' . $this->t('settings.save') . '</button>'
             . '</div>';
     }
 

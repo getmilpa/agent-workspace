@@ -124,8 +124,8 @@ final class WorkBoard
         // Every drag event is DELEGATED on the board's own root (greenhouse decisions/0211, D3), so a card
         // or a column painted later is draggable without anything re-wiring listeners onto it.
         $out = $closure . '<div class="work-board" ' . $wrap . ' data-session="' . $session . '"'
-            . ' x-data="desktopWorkBoard()" @dragstart="onDragStart($event)" @dragend="onDragEnd($event)"'
-            . ' @dragover="onDragOver($event)" @dragleave="onDragLeave($event)" @drop="onDrop($event)">';
+            . ' x-data="desktopWorkBoard" @dragstart="onDragStart" @dragend="onDragEnd"'
+            . ' @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">';
         foreach (self::COLUMNS as $key => $label) {
             $out .= sprintf(
                 '<section class="work-col" data-status="%s"><div class="mui-cluster mui-cluster--sm work-col__head"><span class="mui-section__kicker work-col__title">%s</span></div>%s</section>',

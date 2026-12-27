@@ -97,7 +97,8 @@ final class AdminGuestTest extends TestCase
 
         // The conversation, the composer and the consent gate are IN this document.
         self::assertStringContainsString('id="milpa-chat"', $html, 'the thread the conversation module drives');
-        self::assertStringContainsString('x-data="desktopConversation()"', $html);
+        self::assertStringContainsString('x-data="desktopConversation"', $html);
+        self::assertStringContainsString('id="milpa-composer-dock" class="view--session__dock" data-follows-pane="chat" :hidden="paneHidden">', $html, 'the composer stays with the conversation');
         self::assertStringContainsString('id="milpa-composer-dock"', $html);
         self::assertStringContainsString('id="milpa-send"', $html, 'the send button of the composer');
         self::assertStringContainsString('id="milpa-gate"', $html, 'the consent gate rides the conversation');
@@ -153,7 +154,7 @@ final class AdminGuestTest extends TestCase
         $html = (string) self::dispatch($kernel, '/milpa/admin/s/agent')->getBody();
 
         foreach (['alpine.min.js', 'milpa-live.js', 'milpa-live-remote.js'] as $runtime) {
-            self::assertSame(1, preg_match_all('~src="[^"]*' . preg_quote($runtime, '~') . '"~', $html), $runtime . ' is emitted exactly once for the page');
+            self::assertSame(1, preg_match_all('~src="[^"]*' . preg_quote($runtime, '~') . '(?:\?v=[0-9a-f]+)?"~', $html), $runtime . ' is emitted exactly once for the page');
         }
         self::assertSame(1, substr_count($html, 'id="milpa-live-boot"'), 'one boot');
         self::assertSame(1, substr_count($html, 'id="milpa-live-signals"'), 'one signals seed');
@@ -235,7 +236,7 @@ final class AdminGuestTest extends TestCase
         // in English while the source looked correct, and every direct-construction test still passed.
         // A fix declared and not wired reads exactly like a capability (greenhouse decisions/0213,
         // decisions/0270).
-        self::assertStringContainsString('data-tab="chat" @click="select(\'chat\')" :aria-selected="isActive(\'chat\')" aria-selected="true">Conversación<', $section, 'the tablist got the catalog the plugin built');
+        self::assertStringContainsString('data-tab="chat" @click="choose" :aria-selected="chosen" aria-selected="true">Conversación<', $section, 'the tablist got the catalog the plugin built');
         self::assertStringContainsString('data-tab="decisions"', $section, 'and the decisions inbox has a pane at last');
         self::assertStringContainsString('>Decisiones<', $section);
     }

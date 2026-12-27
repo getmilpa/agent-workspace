@@ -37,14 +37,11 @@ use Psr\Http\Message\ServerRequestInterface;
  * these are PACKAGE files and carry no gate: a JSON 401 to a `<link>` or `<script>` breaks the page in
  * silence.
  *
- * They do NOT carry the design system's immutable year, though, and the difference is the point: a
- * component's URL has no version in it, and its file changes with every release while the URL stays
- * `/desktop/assets/c/desktop-tabs.js`. An immutable year would leave a browser running last release's
- * behaviour against this release's markup — the `x-data` factory names and the `data-*` hooks are a
- * CONTRACT between the two halves of a component, so a stale half is a dead surface. They are served
- * with the same hour the package's other behaviour files get
- * (the runtime assets the page served, now the host's): one cache policy for everything that
- * carries behaviour, and an upgrade is live within the hour instead of within the year.
+ * They do NOT carry the design system's immutable year: a component's file is asked for by a page AND by whatever a
+ * plugin or a house wrote by hand, with or without the `?v=` that {@see DesktopAssets::url()} names its content by. The
+ * mark is what an upgrade relies on — the factory names, the members a binding says and the `data-*` hooks are a
+ * CONTRACT between the two halves of a component, so a stale half is a dead surface — and the hour is what bounds a URL
+ * that carries none.
  */
 final class AssetsController
 {

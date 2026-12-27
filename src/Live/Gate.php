@@ -84,8 +84,8 @@ final class Gate
         // `gate.opened` event FILLS the component's own data — the fields below BIND to it, nothing is poked
         // into them — and Dismiss closes the signal. The `data-gate-*` hooks stay: a plugin that extends the
         // gate finds the same anchors it always did.
-        return '<div class="mui-card mui-card--raised milpa-gate-card" id="milpa-gate" data-milpa-runtime="alpine" data-milpa-component="desktop-gate" data-milpa-component-id="' . self::COMPONENT_ID . '" x-data="desktopGate()" hidden'
-            . ' :hidden="!open">'
+        return '<div class="mui-card mui-card--raised milpa-gate-card" id="milpa-gate" data-milpa-runtime="alpine" data-milpa-component="desktop-gate" data-milpa-component-id="' . self::COMPONENT_ID . '" x-data="desktopGate" hidden'
+            . ' :hidden="closed">'
             . '<div class="mui-card__body mui-gate">'
             . '<div class="mui-gate__request">'
             . '<p class="mui-gate__actor milpa-gate__line">an agent stopped its turn · a durable question, not a modal</p>'
@@ -94,7 +94,7 @@ final class Gate
             . '</div>'
             . '<div class="mui-gate__decisions">'
             . '<a class="mui-btn mui-btn--primary" data-gate-approve href="#" :href="href">Approve with passkey</a>'
-            . '<button type="button" class="mui-btn" data-gate-dismiss @click="dismiss()">Dismiss</button>'
+            . '<button type="button" class="mui-btn" data-gate-dismiss @click="dismiss">Dismiss</button>'
             . '</div>'
             . '<p class="milpa-gate__note">Answering keeps your answer; it does not resume the session. Continuing is another verb.</p>'
             . '</div></div>';

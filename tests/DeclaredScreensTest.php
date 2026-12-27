@@ -46,7 +46,7 @@ final class DeclaredScreensTest extends TestCase
         self::assertStringContainsString('data-milpa-component="desktop-settings"', $html);
         self::assertStringContainsString('data-milpa-state="settings"', $html);
         self::assertStringContainsString('security="signed"', $html);
-        self::assertStringContainsString('x-data="desktopSettings()"', $html);
+        self::assertStringContainsString('x-data="desktopSettings"', $html);
         // The four cards the screen has always shown, by their headings.
         foreach (['Model and provider', 'Default autonomy', 'Context and storage'] as $card) {
             self::assertStringContainsString($card, $html);
@@ -64,10 +64,9 @@ final class DeclaredScreensTest extends TestCase
             self::assertStringContainsString('id="' . $id . '"', $html, $id);
         }
         // Save and Discard are the component's verbs; the badge BINDS to the shared `settings.saved` signal.
-        self::assertStringContainsString('@click="save()"', $html);
-        self::assertStringContainsString('@click="discard()"', $html);
-        self::assertStringContainsString('x-text="savedText" :hidden="!saved"', $html);
-        self::assertStringContainsString(":class=\"{ 'mui-badge--success': savedOk, 'mui-badge--warning': !savedOk }\"", $html);
+        self::assertStringContainsString('@click="save"', $html);
+        self::assertStringContainsString('@click="discard"', $html);
+        self::assertStringContainsString('x-text="savedText" :hidden="savedHidden" :class="savedClass"', $html);
         // 🚨 THE THREE THEME BUTTONS ARE GONE, AND THIS ASSERTION IS WHY THEY LASTED. It checked that
         // they bind to `setTheme()`/`isTheme()`, which they did — and the object those call,
         // `MilpaLive.desktop.theme`, is created ONLY by `desktop-topbar.js`, a module the panel never

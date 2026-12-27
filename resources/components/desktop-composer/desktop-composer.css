@@ -55,10 +55,9 @@
 .composer-panel__key { color: var(--text-secondary); }
 .composer-panel__state { color: var(--accent-text); }
 .composer-panel__foot { color: var(--text-secondary); }
-/* The meter's fill is DATA — the share of the window this session actually spent — so it arrives as two
-   custom properties on the element and is read here. That is the one inline style the bar still writes. */
+/* The meter's fill is DATA — the share of the window this session actually spent — so its width is an attribute of the
+   element (Live\Meter); its colour is the design system's own modifier. */
 .composer-meter { width: 100%; }
-.composer-meter__bar { width: var(--composer-meter, 0%); background: var(--composer-meter-color, var(--success)); }
 
 /* The focus ring belongs to the composer BOX, not the bare textarea — so the accent border sits out at
    the rounded container with its padding as breathing room, instead of hugging the typed text. */

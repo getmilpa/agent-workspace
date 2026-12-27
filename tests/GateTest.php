@@ -39,14 +39,14 @@ final class GateTest extends TestCase
         self::assertStringContainsString('id="milpa-gate"', $html);
         // A DECLARED VIEW (greenhouse decisions/0211): the card binds the `desktopGate` factory's own data
         // — the live `gate.opened` fact fills it, nothing writes into these elements.
-        self::assertStringContainsString('x-data="desktopGate()"', $html);
-        self::assertStringContainsString(':hidden="!open"', $html);
+        self::assertStringContainsString('x-data="desktopGate"', $html);
+        self::assertStringContainsString(':hidden="closed"', $html);
         self::assertStringContainsString('x-text="operation"', $html);
         self::assertStringContainsString('x-text="args"', $html);
         self::assertStringContainsString('x-text="action"', $html);
         self::assertStringContainsString(':href="href"', $html);
         // Dismiss is the component's verb; the live fill hooks are preserved for plugins.
-        self::assertStringContainsString('@click="dismiss()"', $html);
+        self::assertStringContainsString('@click="dismiss"', $html);
         self::assertStringNotContainsString('$store.milpa', $html, 'the store is the factory\'s to touch, not the markup\'s');
         self::assertStringNotContainsString('style=', $html, 'the warning skin is a declared file');
         self::assertStringContainsString('data-gate-op', $html);

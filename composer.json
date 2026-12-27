@@ -14,7 +14,7 @@
         "milpa/core": ">=0.12 <1.0",
         "milpa/http": ">=0.5 <1.0",
         "milpa/live": ">=0.18 <1.0",
-        "milpa/live-web": ">=0.14 <1.0",
+        "milpa/live-web": ">=0.37.0 <1.0",
         "milpa/mercure": ">=0.1.0 <1.0",
         "milpa/runtime": ">=0.17 <1.0",
         "nyholm/psr7": "^1.8",

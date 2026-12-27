@@ -25,6 +25,7 @@ use Milpa\AgentWorkspace\Live\SettingsScreen;
 use Milpa\AgentWorkspace\Live\ShellEvent;
 use Milpa\AgentWorkspace\Live\ShellEventLog;
 use Milpa\AgentWorkspace\ShellComposition;
+use Milpa\Live\Support\StrictCspMarkup;
 use Milpa\Live\ValueObjects\ComponentContext;
 use Milpa\Live\ValueObjects\RenderRequest;
 use Milpa\Eventing\EventDispatcher;
@@ -304,6 +305,42 @@ final class DomContractTest extends TestCase
             self::assertStringContainsString($region, $module, $region . ' is filled by desktop-thinking.js');
         }
         self::assertStringNotContainsString('data-thinking-spark', $module, 'the spark is the component\'s look; no module touches it');
+    }
+
+    /** Nothing a strict Content-Security-Policy refuses, and nothing Alpine's CSP build cannot read (greenhouse decisions/0675). */
+    public function testNoSurfaceCarriesInlineCodeInlineStylesOrAnExpression(): void
+    {
+        self::assertSame([], StrictCspMarkup::violations(self::pages()));
+        // The positive control: the instrument sees each thing it is here to refuse.
+        self::assertCount(3, StrictCspMarkup::violations('<p style="color:red" x-data="{ a: 1 }"></p><script>run()</script>'));
+    }
+
+    /**
+     * Every name a binding says is a member some factory of the page has. The CSP build prints a warning and the
+     * control stops working, so a renamed member would be a dead button with every other gate green.
+     */
+    public function testEveryNameABindingSaysIsAMemberOfAFactory(): void
+    {
+        $source = (string) file_get_contents(\dirname(__DIR__) . '/vendor/milpa/live-web/resources/milpa-live.js'); // the composer's field
+        foreach (self::modules() as $file) {
+            $source .= (string) file_get_contents($file);
+        }
+        preg_match_all('/\s(x-data|x-text|x-show|x-model|[:@][a-z][a-z.-]*)="([^"]+)"/', self::pages(), $bindings, \PREG_SET_ORDER);
+        $names = [];
+        foreach ($bindings as [, $directive, $name]) {
+            $names[$name] = $directive;
+        }
+        foreach (['desktopTabs', 'desktopPanes', 'desktopGate', 'desktopComposer', 'desktopSettings'] as $known) {
+            self::assertArrayHasKey($known, $names, 'the parser reads the scopes the page declares');
+        }
+        foreach ($names as $name => $directive) {
+            $member = preg_quote($name, '/');
+            self::assertMatchesRegularExpression(
+                $directive === 'x-data' ? "/register\('{$member}'/" : "/(?:^|[\s,{])(?:get )?{$member}(?::|\(\)| \(|\()/m",
+                $source,
+                \sprintf('%s="%s" names nothing a shipped module has', $directive, $name),
+            );
+        }
     }
 
     /** The panel's Agent region, which composes every surface into a host's document. */

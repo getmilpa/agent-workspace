@@ -57,6 +57,8 @@ export const CATALOG = {
   'evidence.invalid_definition': 'Screen definition must be a JSON object.',
   'model.unreachable': '%s · not answering',
   'model.not_served': '%s · this provider does not serve it',
+  'composer.send': 'continue session',
+  'composer.stop': 'stop the turn',
   'composer.model.asking': 'asking the endpoint…',
   'composer.model.unreachable': 'the endpoint did not answer',
   'composer.model.none': 'the endpoint served no model',

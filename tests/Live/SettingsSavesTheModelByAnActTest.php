@@ -33,11 +33,11 @@ final class SettingsSavesTheModelByAnActTest extends TestCase
         $html = $this->screen(new Catalog());
 
         self::assertMatchesRegularExpression(
-            '~<select id="set-model"[^>]*>.*?</select></span>.*?<button type="button"[^>]*data-declare-model[^>]*@click="declareModel\(\)"[^>]*>Use this model</button>~s',
+            '~<select id="set-model"[^>]*>.*?</select></span>.*?<button type="button"[^>]*data-declare-model[^>]*@click="declareModel"[^>]*>Use this model</button>~s',
             $html,
         );
         // Changing the model still saves it; the button is the path that exists when there is nothing to change.
-        self::assertStringContainsString('<select id="set-model" class="mui-select" @change="declareModel()">', $html);
+        self::assertStringContainsString('<select id="set-model" class="mui-select" @change="declareModel">', $html);
     }
 
     public function testTheActSpeaksTheDeclaredLocale(): void
