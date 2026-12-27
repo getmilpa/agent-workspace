@@ -3,6 +3,13 @@
 All notable changes to milpa/desktop-app are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.98.1](https://github.com/getmilpa/agent-workspace/compare/v0.98.0...v0.98.1) (2026-12-27)
+
+
+### Code Refactoring
+
+* **complexity:** split methods above 50 complexity and enforce ratchet ([#179](https://github.com/getmilpa/agent-workspace/issues/179)) ([c1ef170](https://github.com/getmilpa/agent-workspace/commit/c1ef1709c41f7b736f4552dc3290e53d10d9a395))
+
 ## [0.98.0](https://github.com/getmilpa/agent-workspace/compare/v0.97.1...v0.98.0) (2026-12-27)
 
 
