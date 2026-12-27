@@ -6,7 +6,7 @@
  *
  * Declared by the screen's renderer through DeclaresClientAssets and emitted, once, by `LiveBoot::html()`.
  * It registers ONE Alpine factory, `desktopSettings`, bound by the screen with
- * `x-data="desktopSettings()"`.
+ * `x-data="desktopSettings"`.
  *
  *   - `save()` posts the form to `POST /desktop/settings` THROUGH THE GUARD and reports what the door
  *     answered: green «Saved» ONLY on a 2xx, a warning naming the status on anything else, and a 401
@@ -60,6 +60,14 @@
         var report = this.saved;
 
         return report ? String(report.text || '') : '';
+      },
+      /** Nothing to report: the badge is not there. */
+      get savedHidden() {
+        return !this.saved;
+      },
+      /** The badge's colour, green until the door says otherwise. */
+      get savedClass() {
+        return { 'mui-badge--success': this.savedOk, 'mui-badge--warning': !this.savedOk };
       },
       /** Report a save (or its failure) and clear the report after it has been read. */
       report: function (ok, text) {

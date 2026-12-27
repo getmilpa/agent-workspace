@@ -137,6 +137,8 @@ final class DesktopAssets
         // sit in — and no module: the region writes no behaviour of its own, it composes surfaces that
         // bring theirs. The host emits this file like any other, from the declaration its renderer makes.
         'desktop-agent' => ['css'],
+        // Not a component: the page LoopbackOnlyMiddleware answers a browser with, which has no other stylesheet.
+        'desktop-refused' => ['css'],
         self::GUARD => ['js'],
         self::BUS => ['js'],
         self::REGIONS => ['js'],
@@ -191,10 +193,20 @@ final class DesktopAssets
         return new ClientAssets(scripts: $runtime);
     }
 
-    /** The URL one file is served at: `/desktop/assets/c/<component>.<ext>`. */
+    /**
+     * The URL one file is served at: `/workspace/assets/c/<component>.<ext>?v=<its content>`.
+     *
+     * A browser keeps these files, and the markup calls their members by name: an updated house whose page met the
+     * module the browser already had would have controls that do nothing.
+     */
     public static function url(string $component, string $extension): string
     {
-        return self::BASE . $component . '.' . $extension;
+        static $marks = [];
+        $file = $component . '.' . $extension;
+        $path = self::path($file);
+        $marks[$file] ??= $path !== null && is_file($path) ? '?v=' . substr((string) hash_file('sha256', $path), 0, 12) : '';
+
+        return self::BASE . $file . $marks[$file];
     }
 
     /**
@@ -216,7 +228,7 @@ final class DesktopAssets
      */
     public static function path(string $file): ?string
     {
-        if (preg_match('/^([a-z0-9-]+)\.(css|js)$/', $file, $m) !== 1) {
+        if (preg_match('/^([a-z0-9-]+)\.(css|js)$/D', $file, $m) !== 1) {
             return null;
         }
         [, $component, $extension] = $m;

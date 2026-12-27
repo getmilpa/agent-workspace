@@ -135,7 +135,7 @@ final class SessionStrip
         }
 
         return '<div class="milpa-session-strip" id="' . self::ID . '" role="region" aria-label="' . $e($this->catalog->tr('strip.session')) . '"'
-            . ' data-milpa-runtime="alpine" data-milpa-component="' . SessionStripComponent::NAME . '" data-milpa-component-id="' . self::COMPONENT_ID . '" x-data>'
+            . ' data-milpa-component="' . SessionStripComponent::NAME . '" data-milpa-component-id="' . self::COMPONENT_ID . '">'
             . '<span class="milpa-session-strip__goal" id="' . self::ID . '-goal">' . $e($goal !== '' ? $goal : $this->catalog->tr('strip.none')) . '</span>'
             . '<span class="mui-select-wrap milpa-session-strip__pick"><select class="mui-select mui-select--sm" id="' . self::SELECT_ID . '" aria-label="' . $e($this->catalog->tr('strip.session')) . '">' . $options . '</select></span>'
             . '<button type="button" class="mui-btn mui-btn--subtle mui-btn--sm" data-new-session>' . $e($this->catalog->tr('strip.new')) . '</button>'

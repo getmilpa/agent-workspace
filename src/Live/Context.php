@@ -171,7 +171,7 @@ final class Context
             . '<p class="mui-stat__label">' . $this->tr('context.window.title') . '</p>'
             . '<p class="mui-stat__value">' . $value . '</p>'
             . '<div class="ctx-meter" role="img" aria-label="' . $meta . '">'
-            . '<span class="ctx-meter__fill" style="width:' . max(0, min(100, $pct)) . '%"></span></div>'
+            . Meter::fill('ctx-meter__fill', $pct) . '</div>'
             . '<p class="mui-stat__meta">' . $meta . '</p>'
             . '</div></section>';
     }

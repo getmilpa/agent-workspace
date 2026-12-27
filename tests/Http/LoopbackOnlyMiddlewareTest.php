@@ -16,6 +16,8 @@ namespace Milpa\AgentWorkspace\Tests\Http;
 
 use Milpa\AgentWorkspace\Http\LoopbackOnlyMiddleware;
 use Milpa\AgentWorkspace\I18n\Catalog;
+use Milpa\AgentWorkspace\Live\DesktopAssets;
+use Milpa\Live\Support\StrictCspMarkup;
 use Nyholm\Psr7\Response;
 use Nyholm\Psr7\ServerRequest;
 use PHPUnit\Framework\TestCase;
@@ -51,6 +53,8 @@ final class LoopbackOnlyMiddlewareTest extends TestCase
             self::assertStringContainsString('<!doctype html>', $body);
             self::assertStringContainsString('Loopback only', $body);
             self::assertStringContainsString('workspace.middleware', $body, 'the refusal names the key to declare');
+            self::assertSame([], StrictCspMarkup::violations($body), 'it wears a file: its own policy would refuse an inline sheet');
+            self::assertStringContainsString('<link rel="stylesheet" href="' . DesktopAssets::url('desktop-refused', 'css') . '">', $body);
         }
     }
 

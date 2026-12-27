@@ -6,7 +6,7 @@
  *
  * Declared by the Activity tab's renderer through DeclaresClientAssets and emitted, once, by
  * `LiveBoot::html()`. It registers ONE Alpine factory, `desktopActivity`, bound by the component's root
- * with `x-data="desktopActivity()"`.
+ * with `x-data="desktopActivity"`.
  *
  * The tab is a PROJECTION of the shell's event bus: every fact `MilpaShell` publishes — whatever its type,
  * hence `onAny` — is prepended to `#milpa-activity` as one `mui-replay__event` row, newest first, and the

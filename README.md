@@ -416,7 +416,7 @@ a name is bound twice, so no plugin can shadow another's factory or a built-in.
 |---|---|---|---|---|
 | `desktop-sidebar` | `Live\Sidebar` | ✓ | `desktop-sidebar.js` → `desktopSidebar` | `go()` (nav signal + view swap), `isCurrent()`, `newSession()`, `enroll()`; wires the chrome search and the embed strip's controls; ticks its own decisions badge on `decision.parked` |
 | `desktop-topbar` | `Live\Topbar` | ✓ | `desktop-topbar.js` → `desktopTopbar` | `working` (the badge's binding); owns the shell **theme** (`ui.theme`, restored at load, published as `MilpaLive.desktop.theme`) and the chrome's toggle |
-| `desktop-tabs` | `Live\Tabs` | ✓ | `desktop-tabs.js` → `desktopTabs` | `select()` / `isActive()`; publishes `MilpaLive.desktop.showTab()` |
+| `desktop-tabs` | `Live\Tabs` | ✓ | `desktop-tabs.js` → `desktopTabs`, `desktopPanes` | `choose` / `chosen` for a tab, `select()` / `isActive()` for a caller with a key; `paneHidden` for whatever follows a tab; publishes `MilpaLive.desktop.showTab()` |
 | `desktop-gate` | `Live\Gate` | ✓ | `desktop-gate.js` → `desktopGate` | fills the card from the live `gate.opened` fact (as component **data** the card binds), opens `desktop.gate.open`, `dismiss()` |
 | `desktop-activity` | `Live\Activity` | ✓ | `desktop-activity.js` → `desktopActivity` | `record()` — every fact of the `MilpaShell` bus, prepended to the stream |
 | `desktop-settings` | `Live\SettingsScreen` | ✓ | `desktop-settings.js` → `desktopSettings` | `save()` (guarded POST; «Saved» only on 2xx, through `settings.saved`), `discard()`, `setTheme()` / `isTheme()` |
@@ -471,6 +471,28 @@ covered too. `Tests\DomContractTest` reads every `#id` and `[data-…]` hook the
 unless the **server prints it**, in both directions for the thinking prototype — because the node harness
 builds its own idea of the renderers' markup, and green over a stub is not evidence about the served page.
 
+## Under a strict Content-Security-Policy
+
+Every surface works behind this header, with no `'unsafe-inline'` and no `'unsafe-eval'` (greenhouse `decisions/0675`):
+
+```http
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'
+```
+
+- **The markup says names.** `x-data`, `@click` and every other binding is a member of a registered factory, never an
+  expression, and the key it is about is in the element's own `data-*`. Alpine's CSP build and the standard one both
+  read it. `Tests\DomContractTest` fails if a surface carries an expression, an inline script or an inline style, or if
+  a binding says a name no module has.
+- **The header needs Alpine's CSP build.** Under it the standard build runs no binding at all, whatever the markup says.
+  `milpa/live-web` decides which one the page loads.
+- **A Mercure hub on another origin needs its own source.** `connect-src` falls back to `'self'`, so the browser refuses
+  the stream and the workspace goes on reading its poll, which it says. Add the origin of `workspace.mercure.public_url`
+  to `connect-src`.
+- **What a plugin contributes is the plugin's.** A panel's html is printed as it was written: link its script and its
+  stylesheet, and check it with `Milpa\Live\Support\StrictCspMarkup::violations($html)`.
+
+`tests/browser/strict-policy.test.mjs` clicks through the whole workspace in Chromium behind that header.
+
 ## Add a dashboard panel (the DX)
 
 Every panel is a Milpa component: server-rendered, then reactive on the client. A plugin adds one by
@@ -484,14 +506,20 @@ public function onCompose(string $eventName, array $payload): void
 {
     $payload['composition']->addPanel('sessions', 'Sessions', <<<'H'
       <p class="mono"><span data-count>0</span> active</p>
-      <script>
-        MilpaShell.on('session.count', function (d) {
-          MilpaShell.panel('sessions').querySelector('[data-count]').textContent = d.count;
-        });
-      </script>
+      <script src="/sessions/panel.js" defer></script>
     H);
 }
 ```
+
+```js
+// What your plugin answers at /sessions/panel.js:
+MilpaShell.on('session.count', function (d) {
+  MilpaShell.panel('sessions').querySelector('[data-count]').textContent = d.count;
+});
+```
+
+The script is a file because a strict Content-Security-Policy refuses an inline one (see
+[below](#under-a-strict-content-security-policy)).
 
 The client runtime `MilpaShell`: `on(type, cb)` / `onAny(cb)` react to events, `panel(id)` returns your
 panel's body element, `onStatus(cb)` tracks the live connection. Events reach the browser through a Mercure

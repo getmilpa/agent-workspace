@@ -62,7 +62,7 @@ final class TheContextTabShowsTheContextTest extends TestCase
         self::assertStringContainsString('ctx-grid', $html, 'the context is the tab\'s own content now');
         self::assertStringContainsString('8.2K / 32.8K', $html, 'the used tokens over the window, read from the ledger and the config');
         self::assertStringContainsString('25% used', $html, 'and the percentage the data source computed');
-        self::assertStringContainsString('width:25%', $html, 'the meter FILL is that same percentage — a bar that disagrees with its label is worse than no bar');
+        self::assertStringContainsString('<svg class="ctx-meter__fill" width="25%"', $html, 'the meter FILL is that same percentage — a bar that disagrees with its label is worse than no bar');
     }
 
     /** A stat's value slot carries the quantity; the sentence explaining it does not belong there. */

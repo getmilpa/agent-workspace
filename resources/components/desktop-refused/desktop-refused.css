@@ -1,0 +1,13 @@
+/*!
+ * desktop-refused — the page a browser gets when this workspace answers only to loopback.
+ *
+ * (c) Rodrigo Vicente - TeamX Agency — https://teamx.agency <hola@teamx.agency>
+ * @license Apache-2.0
+ *
+ * Linked by Http\LoopbackOnlyMiddleware: a document of its own, with no design system behind it.
+ */
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: system-ui, sans-serif; background: #1a140f; color: #f3ede4; }
+main { max-width: 44ch; padding: 2rem; }
+h1 { font-size: 1.25rem; margin: 0 0 .75rem; }
+p { margin: 0; line-height: 1.5; color: #c9bfb2; }
+code { color: #e6c37a; }

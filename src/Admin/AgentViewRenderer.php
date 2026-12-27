@@ -284,14 +284,14 @@ final class AgentViewRenderer implements ComponentRendererInterface, DeclaresCli
         };
 
         $panes = '<section class="tabpane milpa-chat" data-pane="chat" id="milpa-chat" data-milpa-component="desktop-conversation" data-milpa-component-id="conversation"'
-                . ' x-data="desktopConversation()" @click="onClick($event)" :hidden="$store.milpa[\'desktop.tab\'] !== \'chat\'">'
+                . ' x-data="desktopConversation" @click="onClick" :hidden="paneHidden">'
                 . $paint('desktop-conversation')
                 . $paint('desktop-gate')
                 . '</section>'
-            . '<section class="tabpane" data-pane="decisions" hidden :hidden="$store.milpa[\'desktop.tab\'] !== \'decisions\'">' . $paint('desktop-decisions') . '</section>'
-            . '<section class="tabpane" data-pane="work" hidden :hidden="$store.milpa[\'desktop.tab\'] !== \'work\'">' . $paint('desktop-work-board') . '</section>'
-            . '<section class="tabpane tabpane--activity" data-pane="activity" hidden :hidden="$store.milpa[\'desktop.tab\'] !== \'activity\'">' . $paint('desktop-activity') . '</section>'
-            . '<section class="tabpane" data-pane="context" hidden :hidden="$store.milpa[\'desktop.tab\'] !== \'context\'">' . $paint('desktop-context') . '</section>';
+            . '<section class="tabpane" data-pane="decisions" hidden :hidden="paneHidden">' . $paint('desktop-decisions') . '</section>'
+            . '<section class="tabpane" data-pane="work" hidden :hidden="paneHidden">' . $paint('desktop-work-board') . '</section>'
+            . '<section class="tabpane tabpane--activity" data-pane="activity" hidden :hidden="paneHidden">' . $paint('desktop-activity') . '</section>'
+            . '<section class="tabpane" data-pane="context" hidden :hidden="paneHidden">' . $paint('desktop-context') . '</section>';
 
         $prototypes = '';
         foreach (self::PROTOTYPES as $component => $template) {
@@ -303,11 +303,11 @@ final class AgentViewRenderer implements ComponentRendererInterface, DeclaresCli
             // Above the conversation: it names WHICH session you are reading, which is a question you
             // ask before the messages, not after them.
             . $paint('desktop-session-strip')
-            . '<div class="view view--session" data-view="session" x-data>'
+            . '<div class="view view--session" data-view="session" x-data="desktopPanes">'
             . $paint('desktop-tabs')
             // Criteria and receipts can grow; keep them in the scroller so the composer stays reachable.
             . '<div class="view--session__scroll">' . $paint('desktop-delivery-evidence') . $panes . '</div>'
-            . '<div id="milpa-composer-dock" class="view--session__dock" :hidden="$store.milpa[\'desktop.tab\'] !== \'chat\'">' . $paint('desktop-composer') . '</div>'
+            . '<div id="milpa-composer-dock" class="view--session__dock" data-follows-pane="chat" :hidden="paneHidden">' . $paint('desktop-composer') . '</div>'
             . '</div>'
 
             . $prototypes

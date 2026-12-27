@@ -1,5 +1,23 @@
 # Upgrading
 
+## After 0.97 — the markup carries names, not expressions
+
+The workspace runs under a strict Content-Security-Policy. Nothing you configured changes, and nothing a person sees.
+**Requires `milpa/live-web >= 0.37`.** What can break a house or a plugin that reached into the markup:
+
+- **Selectors and assertions on the old bindings.** `x-data="desktopTabs({ … })"` is `x-data="desktopTabs"` with its
+  configuration in `data-milpa-config`; `@click="select('work')"` is `@click="choose"` on the element that says
+  `data-tab="work"`. The `data-*` hooks, the ids and the classes are the ones that were there. `select()`, `isActive()`,
+  `pick()`, `isMode()`, `open`, `saved` and the other members a caller could use are still there too.
+- **`x-data` is gone from the session strip**, which bound nothing. The region's root is now the `desktopPanes` scope.
+- **The composer's meter** is an `<svg class="mui-progress__bar">` with a `width`, coloured by the design system's
+  `mui-progress--success|warning|danger`. `--composer-meter`, `--composer-meter-color` and `.composer-meter__bar` are
+  gone. The Context tab's `.ctx-meter__fill` is an `<svg>` too.
+- **Component URLs end in `?v=<content>`.** `DesktopAssets::url()` answers with it, so an updated page never meets the
+  module a browser kept. The route is the same and still answers a URL without the mark.
+- **A panel your plugin contributes with an inline `<script>`** keeps working until the house sends the header. Serve the
+  script as a file before that: the README's example does.
+
 ## To 0.76
 
 Three retirements, each measured byte-identical on a fresh app before it shipped (greenhouse `decisions/0388`,

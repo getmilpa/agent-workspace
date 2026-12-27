@@ -6,7 +6,7 @@
  *
  * Declared by the conversation's renderer through DeclaresClientAssets and emitted, once, by
  * `LiveBoot::html()`. It registers ONE Alpine factory, `desktopConversation`, which the `#milpa-chat`
- * section binds with `x-data="desktopConversation()" @click="onClick($event)"`.
+ * section binds with `x-data="desktopConversation" @click="onClick"`.
  *
  * The thread knows TWO things and no more (greenhouse decisions/0191):
  *

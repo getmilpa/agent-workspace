@@ -41,11 +41,10 @@ final class TabsTest extends TestCase
         self::assertStringContainsString('data-tab="activity"', $html);
         self::assertStringContainsString('data-tab="context"', $html);
         // The strip is a DECLARED VIEW (greenhouse decisions/0211): its behaviour is the `desktopTabs`
-        // factory, so the markup asks the component (`select` / `isActive`) instead of reaching into the
+        // factory, so the markup asks the component (`choose` / `chosen`) instead of reaching into the
         // store, and the signal it drives is named once, on the root.
-        self::assertStringContainsString('x-data="desktopTabs({ signal: \'desktop.tab\', active: \'chat\' })"', $html);
-        self::assertStringContainsString('@click="select(\'work\')"', $html);
-        self::assertStringContainsString(':aria-selected="isActive(\'chat\')"', $html);
+        self::assertStringContainsString('x-data="desktopTabs" data-milpa-config="' . htmlspecialchars('{"signal":"desktop.tab","active":"chat"}') . '"', $html);
+        self::assertStringContainsString('data-tab="work" @click="choose" :aria-selected="chosen"', $html);
         self::assertStringNotContainsString('$store.milpa', $html, 'the store is the factory\'s to touch, not the markup\'s');
         // Its look is a declared file, not an inline style attribute.
         self::assertStringContainsString('class="mui-tabs milpa-tabs"', $html);
@@ -69,8 +68,25 @@ final class TabsTest extends TestCase
 
         self::assertStringContainsString('tabs extended', $html, 'after_render changed the html');
         // before_render changed the active tab, so the server-rendered aria-selected lands on Work.
-        self::assertStringContainsString('data-tab="work" @click="select(\'work\')" :aria-selected="isActive(\'work\')" aria-selected="true"', $html);
-        self::assertStringContainsString('active: \'work\'', $html, 'the factory is told which tab the server painted');
+        self::assertStringContainsString('data-tab="work" @click="choose" :aria-selected="chosen" aria-selected="true"', $html);
+        self::assertStringContainsString(htmlspecialchars('"active":"work"'), $html, 'the factory is told which tab the server painted');
+    }
+
+    /** A plugin may add a tab, and its key is text like its label: it never closes the attribute it is written in. */
+    public function testTheKeyOfATabAPluginAddsIsTextAndNotMarkup(): void
+    {
+        $events = new EventDispatcher(new NullLogger());
+        $events->subscribe(Tabs::BEFORE_RENDER, static function (string $n, array $p): void {
+            $p['tabs']->props['tabs'] = [['key' => 'a"><img src=x onerror=alert(1)>', 'label' => '<b>mine</b>'], ['key' => 'notes', 'label' => 'Notes']];
+            $p['tabs']->props['activeTab'] = 'notes';
+        });
+
+        $html = (new Tabs('secret', $events))->render();
+
+        self::assertStringContainsString('data-tab="a&quot;&gt;&lt;img src=x onerror=alert(1)&gt;" @click="choose"', $html);
+        self::assertStringNotContainsString('<img', $html);
+        self::assertStringNotContainsString('<b>', $html);
+        self::assertStringContainsString('data-tab="notes" @click="choose" :aria-selected="chosen" aria-selected="true">Notes', $html, 'control: an ordinary key is what it was');
     }
 
     public function testTheComponentSelectActionDeclaresTheTabSignal(): void

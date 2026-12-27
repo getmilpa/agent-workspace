@@ -7,7 +7,7 @@
  * Declared by the preview's renderer ({@see \Milpa\DesktopApp\Live\ScreenPreview}) through
  * DeclaresClientAssets and emitted, once, by `LiveBoot::html()`. It registers ONE Alpine factory,
  * `desktopScreens`, which the screen's root binds with
- * `x-data="desktopScreens()" @click="onClick($event)" @keydown="onKey($event)"`.
+ * `x-data="desktopScreens" @click="onClick" @keydown="onKey"`.
  *
  * "How does it look?", answered (greenhouse decisions/0197): a screen the agent declared is served live by
  * the wire — same origin, so its own runtime and Alpine boot INSIDE the frame — and this points the iframe

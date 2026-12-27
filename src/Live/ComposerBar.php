@@ -40,10 +40,9 @@ use Milpa\Live\ValueObjects\StateSnapshot;
  * the panels alike. The behaviour behind the bindings is `desktop-composer.js`, declared by this
  * component's renderer and emitted once by `LiveBoot::html()`.
  *
- * The LOOK is `desktop-composer.css` and nothing else: this file carries no static `style="…"` attribute,
- * the way every other phase-C/D renderer carries none. The one inline style left is the context meter's
- * two CUSTOM PROPERTIES (`--composer-meter` / `--composer-meter-color`), which are data — the percentage
- * this session actually spent — read by a rule in the stylesheet.
+ * The LOOK is `desktop-composer.css` and nothing else: this file carries no `style="…"` attribute, the way
+ * every other renderer carries none. The context meter's fill is data — the percentage this session actually
+ * spent — so it is the width of a {@see Meter}, and its tone is the design system's modifier.
  *
  * And the words are the {@see Catalog}'s, in the declared locale: the field's placeholder, the attach and
  * send controls' `aria-label`s and the permission modes' names. The mode's names are the SAME keys the
@@ -206,7 +205,8 @@ final class ComposerBar
         $window = (int) $ctx['window'] > 0 ? $this->kfmt((int) $ctx['window']) : '?';
         $free = $this->kfmt((int) $ctx['free']);
         $pct = $ctx['used_pct'];
-        $barColor = $pct < 70 ? 'var(--success)' : ($pct < 90 ? 'var(--warning)' : 'var(--danger)');
+        $tone = $pct < 70 ? 'success' : ($pct < 90 ? 'warning' : 'danger');
+        $bar = Meter::fill('mui-progress__bar', $pct);
 
         $modeKey = $this->mode();
         $modeLabel = htmlspecialchars(self::modeLabel($this->catalog, $modeKey), ENT_QUOTES);
@@ -216,12 +216,10 @@ final class ComposerBar
             // `/mode` read one value instead of three that can drift.
             $label = htmlspecialchars(self::modeLabel($this->catalog, $key), ENT_QUOTES);
             $modeMenu .= sprintf(
-                '<button type="button" role="menuitem" class="milpa-mode-opt mui-btn mui-btn--ghost mui-btn--sm mui-btn--full" data-mode="%s" data-label="%s"%s :aria-current="isMode(\'%s\') ? \'true\' : false" @click="pick(\'%s\')">%s<span class="mui-badge milpa-mode-opt__badge">%s</span></button>',
+                '<button type="button" role="menuitem" class="milpa-mode-opt mui-btn mui-btn--ghost mui-btn--sm mui-btn--full" data-mode="%s" data-label="%s"%s :aria-current="modeCurrent" @click="pickMode">%s<span class="mui-badge milpa-mode-opt__badge">%s</span></button>',
                 $key,
                 $label,
                 $key === $modeKey ? ' aria-current="true"' : '',
-                $key,
-                $key,
                 $label,
                 $key,
             );
@@ -251,16 +249,12 @@ final class ComposerBar
             : '<textarea id="composer-input" class="mui-textarea" rows="2" placeholder="' . $placeholder . '"></textarea>';
         $commandList = (new CommandListView())->html($this->commands());
         $send = $this->tr('composer.send');
-        // The same two words INSIDE an Alpine expression: a JS string literal in an HTML attribute, so an
-        // apostrophe in some locale's word has to survive both readings, not just the HTML one.
-        $sendJs = htmlspecialchars(addcslashes($this->catalog->tr('composer.send'), "\\'"), ENT_QUOTES);
-        $stopJs = htmlspecialchars(addcslashes($this->catalog->tr('composer.stop'), "\\'"), ENT_QUOTES);
 
         return <<<HTML
-<div class="composer-wrap" data-milpa-component="desktop-composer" data-milpa-component-id="composer" x-data="desktopComposer()">
+<div class="composer-wrap" data-milpa-component="desktop-composer" data-milpa-component-id="composer" x-data="desktopComposer">
   <div class="composer-panels">
 
-    <div class="composer-panel composer-panel--session" data-panel-for="session" hidden :hidden="\$store.milpa['composer.panel'] !== 'session'">
+    <div class="composer-panel composer-panel--session" data-panel-for="session" hidden :hidden="panelHidden">
       <p class="composer-panel__title">Session <span class="composer-panel__muted">· {$c['turns']} turns</span></p>
       <div class="composer-panel__rule"></div>
       <p class="composer-panel__row"><span class="composer-panel__key">Steps</span><span>{$c['steps']}</span></p>
@@ -268,9 +262,9 @@ final class ComposerBar
       <p class="composer-panel__row"><span class="composer-panel__key">State</span><span class="composer-panel__state">{$c['state']}</span></p>
     </div>
 
-    <div class="composer-panel composer-panel--context" data-panel-for="context" hidden :hidden="\$store.milpa['composer.panel'] !== 'context'">
+    <div class="composer-panel composer-panel--context" data-panel-for="context" hidden :hidden="panelHidden">
       <p class="composer-panel__title">Context <span class="composer-panel__muted">· {$tokens} / {$window}</span></p>
-      <div class="mui-progress composer-meter" role="progressbar" aria-valuenow="{$pct}" aria-valuemin="0" aria-valuemax="100"><span class="mui-progress__bar composer-meter__bar" style="--composer-meter:{$pct}%;--composer-meter-color:{$barColor}"></span></div>
+      <div class="mui-progress mui-progress--{$tone} composer-meter" role="progressbar" aria-valuenow="{$pct}" aria-valuemin="0" aria-valuemax="100">{$bar}</div>
       <p class="composer-panel__row composer-panel__foot"><span>{$pct}% used</span><span>{$free} free</span></p>
     </div>
 
@@ -281,18 +275,18 @@ final class ComposerBar
     {$field}
     <div class="composer-row">
       <span class="composer-mode">
-        <button type="button" class="mui-badge composer-mode__chip" id="milpa-mode-chip" aria-haspopup="true" aria-expanded="false" :aria-expanded="menuOpen ? 'true' : 'false'" @click="toggleMenu(\$event)"><span id="milpa-mode-label" x-text="\$store.milpa['composer.mode.label']">{$modeLabel}</span><span class="composer-mode__caret" aria-hidden="true">▾</span></button>
-        <div id="milpa-mode-menu" class="composer-mode__menu" hidden :hidden="!menuOpen" @click.stop role="menu">{$modeMenu}</div>
+        <button type="button" class="mui-badge composer-mode__chip" id="milpa-mode-chip" aria-haspopup="true" aria-expanded="false" :aria-expanded="menuExpanded" @click="toggleMenu"><span id="milpa-mode-label" x-text="modeText">{$modeLabel}</span><span class="composer-mode__caret" aria-hidden="true">▾</span></button>
+        <div id="milpa-mode-menu" class="composer-mode__menu" hidden :hidden="menuClosed" @click.stop role="menu">{$modeMenu}</div>
       </span>
       <span class="composer-mode">
-        <button type="button" class="mui-badge composer-mode__chip" id="milpa-model-chip" aria-haspopup="true" aria-expanded="false" :aria-expanded="modelMenuOpen ? 'true' : 'false'" @click="toggleModelMenu(\$event)" :title="\$store.milpa['agent.model.label']"><span id="milpa-model-label" x-text="\$store.milpa['agent.model.label']">{$model}</span><span class="composer-mode__caret" aria-hidden="true">▾</span></button>
-        <div id="milpa-model-menu" class="composer-mode__menu" hidden :hidden="!modelMenuOpen" @click.stop="modelMenuClick(\$event)" role="menu"><p class="composer-mode__empty" x-text="modelNotice">{$modelAsking}</p></div>
+        <button type="button" class="mui-badge composer-mode__chip" id="milpa-model-chip" aria-haspopup="true" aria-expanded="false" :aria-expanded="modelMenuExpanded" @click="toggleModelMenu" :title="modelText"><span id="milpa-model-label" x-text="modelText">{$model}</span><span class="composer-mode__caret" aria-hidden="true">▾</span></button>
+        <div id="milpa-model-menu" class="composer-mode__menu" hidden :hidden="modelMenuClosed" @click.stop="modelMenuClick" role="menu"><p class="composer-mode__empty" x-text="modelNotice">{$modelAsking}</p></div>
       </span>
       <span class="composer-meta">
         <span id="milpa-charcount" class="composer-count" aria-live="polite"></span>
-        <button type="button" class="composer-chip" data-open-panel="session" @click="\$store.milpa['composer.panel'] = \$store.milpa['composer.panel'] === 'session' ? '' : 'session'">◈ <span x-text="\$store.milpa['session.counters']">{$c['turns']} turns · {$c['tool_calls']} tools</span></button>
-        <button type="button" class="composer-chip" data-open-panel="context" @click="\$store.milpa['composer.panel'] = \$store.milpa['composer.panel'] === 'context' ? '' : 'context'">▤ <span x-text="\$store.milpa['context.usage']">{$tokens}/{$window}</span></button>
-        <button type="button" class="mui-btn mui-btn--primary mui-btn--icon composer-round" id="milpa-send" aria-label="{$send}" disabled :disabled="!\$store.milpa['session.working'] && !\$store.milpa['composer.draft']" :aria-label="\$store.milpa['session.working'] ? '{$stopJs}' : '{$sendJs}'" @click="working ? stop() : send()"><span x-text="\$store.milpa['session.working'] ? '■' : '↑'">↑</span></button>
+        <button type="button" class="composer-chip" data-open-panel="session" @click="togglePanel">◈ <span x-text="countersText">{$c['turns']} turns · {$c['tool_calls']} tools</span></button>
+        <button type="button" class="composer-chip" data-open-panel="context" @click="togglePanel">▤ <span x-text="usageText">{$tokens}/{$window}</span></button>
+        <button type="button" class="mui-btn mui-btn--primary mui-btn--icon composer-round" id="milpa-send" aria-label="{$send}" disabled :disabled="sendDisabled" :aria-label="sendLabel" @click="sendOrStop"><span x-text="sendGlyph">↑</span></button>
       </span>
     </div>
   </div>
@@ -305,7 +299,7 @@ final class ComposerBar
        one service instead of two truths that can disagree.
        Shown only when it is not live. A permanent notice is noise, and noise is how a warning stops
        being read (greenhouse decisions/0252). -->
-  <p class="composer-degraded" role="status" x-show="\$store.milpa['conn.state'] !== 'live'" x-cloak>{$degraded}</p>
+  <p class="composer-degraded" role="status" x-show="degraded" x-cloak>{$degraded}</p>
 </div>
 HTML;
     }

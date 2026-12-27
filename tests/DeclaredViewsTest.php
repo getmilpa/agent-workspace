@@ -86,12 +86,19 @@ final class DeclaredViewsTest extends TestCase
         // (an extension a component does not ship) makes this red — which is the point: a missing stylesheet
         // is invisible in a browser.
         self::assertNotSame([], DesktopAssets::declared());
+        self::assertMatchesRegularExpression(
+            '~^/workspace/assets/c/desktop-tabs\.js\?v=[0-9a-f]{12}$~',
+            DesktopAssets::url('desktop-tabs', 'js'),
+            'a file is named by its content: updated markup never meets the module a browser kept',
+        );
+        self::assertStringEndsWith('?v=' . substr((string) hash_file('sha256', (string) DesktopAssets::path('desktop-tabs.js')), 0, 12), DesktopAssets::url('desktop-tabs', 'js'));
+        self::assertSame('/workspace/assets/c/nothing.js', DesktopAssets::url('nothing', 'js'), 'a file nobody ships has no content to be named by');
         foreach (DesktopAssets::declared() as $component) {
             $assets = DesktopAssets::of($component);
             self::assertFalse($assets->isEmpty(), $component . ' declares at least one file');
             foreach ([...$assets->styles, ...$assets->scripts] as $url) {
                 self::assertStringStartsWith(DesktopAssets::BASE, $url);
-                $path = DesktopAssets::path(substr($url, \strlen(DesktopAssets::BASE)));
+                $path = DesktopAssets::path(basename((string) parse_url($url, \PHP_URL_PATH)));
                 self::assertNotNull($path, $url . ' resolves to a package path');
                 self::assertFileExists($path, $url . ' is declared and must exist');
             }
@@ -219,11 +226,13 @@ final class DeclaredViewsTest extends TestCase
         foreach ([$css, $js] as $response) {
             self::assertSame(AssetsController::BEHAVIOUR_CACHE, $response->getHeaderLine('Cache-Control'));
             self::assertStringNotContainsString('immutable', $response->getHeaderLine('Cache-Control'));
+            self::assertSame('nosniff', $response->getHeaderLine('X-Content-Type-Options'), 'a browser takes it as the type it says, or not at all');
         }
 
         // Anything the map does not name is a 404 — never a guess at a path, never a traversal.
-        foreach (['desktop-user-message.js', 'desktop-task.js', 'unknown.css', '../../composer.json', 'desktop-guard.css', 'desktop-turn.css', 'desktop-guard'] as $refused) {
+        foreach (['desktop-user-message.js', 'desktop-task.js', 'unknown.css', '../../composer.json', 'desktop-guard.css', 'desktop-turn.css', 'desktop-guard', "desktop-guard.js\n"] as $refused) {
             self::assertSame(404, $serve($refused)->getStatusCode(), $refused . ' is refused');
+            self::assertSame('nosniff', $serve($refused)->getHeaderLine('X-Content-Type-Options'), $refused);
         }
         // And a request that carries no route result at all.
         self::assertSame(404, $controller->component(new ServerRequest('GET', DesktopAssets::BASE))->getStatusCode());

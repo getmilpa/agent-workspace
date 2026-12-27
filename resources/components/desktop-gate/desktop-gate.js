@@ -6,7 +6,7 @@
  *
  * Declared by the gate's renderer through DeclaresClientAssets and emitted, once, by `LiveBoot::html()`.
  * It registers ONE Alpine factory, `desktopGate`, which the server-rendered card binds with
- * `x-data="desktopGate()"`.
+ * `x-data="desktopGate"`.
  *
  * The live `gate.opened` fact (the hub, through `MilpaShell`) FILLS the component's own data — operation,
  * arguments, the sentence and the same-origin passkey link — and opens the shared `desktop.gate.open`
@@ -57,6 +57,10 @@
       /** The card's visibility IS the shared signal — one truth, so any surface can open or close it. */
       get open() {
         return this.$store.milpa[OPEN_SIGNAL] === true;
+      },
+      /** The same, as the card's `:hidden` says it. */
+      get closed() {
+        return !this.open;
       },
       init: function () {
         var self = this;

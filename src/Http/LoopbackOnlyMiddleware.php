@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace Milpa\AgentWorkspace\Http;
 
 use Milpa\AgentWorkspace\I18n\Catalog;
+use Milpa\AgentWorkspace\Live\DesktopAssets;
 use Nyholm\Psr7\Response;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -95,7 +96,7 @@ final class LoopbackOnlyMiddleware implements MiddlewareInterface
 
         return '<!doctype html><html lang="' . $e($this->catalog->locale()) . '"><head><meta charset="utf-8">'
             . '<meta name="viewport" content="width=device-width, initial-scale=1"><title>' . $title . '</title>'
-            . '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,sans-serif;background:#1a140f;color:#f3ede4}main{max-width:44ch;padding:2rem}h1{font-size:1.25rem;margin:0 0 .75rem}p{margin:0;line-height:1.5;color:#c9bfb2}code{color:#e6c37a}</style>'
+            . '<link rel="stylesheet" href="' . DesktopAssets::url('desktop-refused', 'css') . '">'
             . '</head><body><main><h1>' . $title . '</h1><p>' . $e($this->catalog->tr('gate.loopback')) . '</p></main></body></html>';
     }
 }

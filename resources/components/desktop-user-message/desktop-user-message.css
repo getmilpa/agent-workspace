@@ -11,3 +11,4 @@
 /* The user is a human PEER — a contrasting bubble (--surface) on the right. */
 .msg--user { display: flex; justify-content: flex-end; }
 .msg--user > div { max-width: 56ch; padding: var(--space-3) var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.msg--user [data-user-body] { margin: var(--space-2) 0 0; font-size: var(--text-sm); white-space: pre-wrap; }

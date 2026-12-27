@@ -5,12 +5,13 @@
  * @license Apache-2.0
  *
  * Declared by the tablist's renderer through DeclaresClientAssets and emitted, once, by `LiveBoot::html()`.
- * It registers ONE Alpine factory, `desktopTabs`, which the server-rendered strip binds with
- * `x-data="desktopTabs({ signal, active })"`:
+ * It registers the two ends of ONE signal. The bindings are NAMES and the key each one is about is in the
+ * element's own `data-*`, so Alpine's CSP build reads them too (greenhouse decisions/0675):
  *
- *   - `select(key)` sets the shared tab signal — the ONE truth every pane and the composer dock read;
- *   - `isActive(key)` is what `aria-selected` binds to, so the highlight tracks the signal rather than
- *     being poked by a click handler.
+ *   - `desktopTabs`, the strip, with its signal and first tab in `data-milpa-config`. A tab is pressed with
+ *     `choose` and says `chosen`; `select(key)` and `isActive(key)` are the same two for a caller with a key.
+ *   - `desktopPanes`, whatever the strip switches. An element follows the tab it names, by `data-pane` or
+ *     `data-follows-pane`, with `:hidden="paneHidden"`.
  *
  * The component's public contract is the SIGNAL, not this object: anything that must switch a tab sets
  * `desktop.tab` (the gate does, when a question is parked). `MilpaLive.desktop.showTab(key)` is that
@@ -51,6 +52,21 @@
         var current = this.$store.milpa[this.signal];
 
         return (current === undefined || current === null ? this.fallback : current) === key;
+      },
+      /** The pressed tab becomes the current one. */
+      choose: function () { this.select(this.$el.getAttribute('data-tab')); },
+      /** What this tab's `aria-selected` says. */
+      chosen: function () { return this.isActive(this.$el.getAttribute('data-tab')) ? 'true' : 'false'; },
+    };
+  });
+
+  live.register('desktopPanes', function () {
+    return {
+      /** Whether the tab this element follows is some other one. */
+      paneHidden: function () {
+        var follows = this.$el.getAttribute('data-pane') || this.$el.getAttribute('data-follows-pane');
+
+        return this.$store.milpa[DEFAULT_SIGNAL] !== follows;
       },
     };
   });
