@@ -335,42 +335,77 @@ final class DecisionsInboxView
      */
     private function holdingsHtml(array $seat, array $copy): string
     {
+        return $this->admittedHoldingsHtml($seat, $copy)
+            . $this->permitsAndClosuresHtml($seat, $copy)
+            . $this->withdrawnHoldingsHtml($seat, $copy)
+            . $this->waitingAdmissionsHtml($seat, $copy);
+    }
+
+    /**
+     * @param array<string, mixed>  $seat
+     * @param array<string, string> $copy
+     */
+    private function admittedHoldingsHtml(array $seat, array $copy): string
+    {
         $html = '';
+        $fingerprint = (string) $seat['fingerprint'];
         foreach (\is_array($seat['admitted'] ?? null) ? $seat['admitted'] : [] as $admitted) {
-            if (!\is_array($admitted)) {
-                continue;
+            if (\is_array($admitted)) {
+                $html .= $this->admittedHoldingRow($fingerprint, $admitted, $copy);
             }
-            $verbs = [];
-            foreach (\is_array($admitted['verbs'] ?? null) ? $admitted['verbs'] : [] as $verb => $standing) {
-                $verbs[] = (string) $verb . match ($standing) {
-                    'changed' => ' — ' . $copy['held_changed'],
-                    'gone' => ' — ' . $copy['held_gone'],
-                    default => '',
-                };
-            }
-            $key = \is_string($admitted['key'] ?? null) ? $admitted['key'] : '';
-            $html .= '<p class="decision-card__facts" data-seat-admitted'
-                . ($key !== ''
-                    ? ' data-withdraw-seat="' . $this->esc((string) $seat['fingerprint']) . '" data-withdraw-capability="' . $this->esc((string) ($admitted['capability'] ?? '')) . '" data-withdraw-scope="' . $this->esc($key) . '"'
-                    : '')
-                . '>'
-                // What was admitted is a part of its own, so the page can strike it once it is taken back, and what
-                // the withdrawal says is a line under it — measured: read in one breath, the line said both.
-                . '<span class="decision-card__held">'
-                . $this->esc(sprintf($copy['admitted'], (string) ($admitted['scope'] ?? ''), (string) ($admitted['capability'] ?? '')))
-                . ' · ' . $this->esc(implode('; ', $verbs))
-                . ' · ' . $this->esc(sprintf($copy['admitted_by'], (string) ($admitted['admitted_by'] ?? ''), (string) ($admitted['at'] ?? '')))
-                . '</span>'
-                // In works: this admission is kept and suspended until a person admits the capability again (rule 10).
-                . (\is_array($admitted['suspended'] ?? null) && $admitted['suspended'] !== []
-                    ? ' <em data-seat-suspended>' . $this->esc(sprintf($copy['suspended'], (string) ($admitted['capability'] ?? ''))) . '</em>'
-                    : '')
-                . ($key !== ''
-                    ? ' <button type="button" class="mui-btn mui-btn--sm" title="' . $this->esc($copy['withdraw_hint']) . '" data-seat-withdraw>' . $this->esc($copy['withdraw']) . '</button>'
-                        . '<span class="decision-card__said" data-seat-status></span>'
-                    : '')
-                . '</p>';
         }
+
+        return $html;
+    }
+
+    /**
+     * @param array<string, mixed>  $admitted
+     * @param array<string, string> $copy
+     */
+    private function admittedHoldingRow(string $fingerprint, array $admitted, array $copy): string
+    {
+        $verbs = [];
+        foreach (\is_array($admitted['verbs'] ?? null) ? $admitted['verbs'] : [] as $verb => $standing) {
+            $verbs[] = (string) $verb . match ($standing) {
+                'changed' => ' — ' . $copy['held_changed'],
+                'gone' => ' — ' . $copy['held_gone'],
+                default => '',
+            };
+        }
+        $key = \is_string($admitted['key'] ?? null) ? $admitted['key'] : '';
+        $capability = (string) ($admitted['capability'] ?? '');
+        $withdrawAttrs = $key !== ''
+            ? ' data-withdraw-seat="' . $this->esc($fingerprint) . '" data-withdraw-capability="' . $this->esc($capability) . '" data-withdraw-scope="' . $this->esc($key) . '"'
+            : '';
+        $suspendedHtml = \is_array($admitted['suspended'] ?? null) && $admitted['suspended'] !== []
+            ? ' <em data-seat-suspended>' . $this->esc(sprintf($copy['suspended'], $capability)) . '</em>'
+            : '';
+        $withdrawButton = $key !== ''
+            ? ' <button type="button" class="mui-btn mui-btn--sm" title="' . $this->esc($copy['withdraw_hint']) . '" data-seat-withdraw>' . $this->esc($copy['withdraw']) . '</button>'
+                . '<span class="decision-card__said" data-seat-status></span>'
+            : '';
+
+        // What was admitted is a part of its own, so the page can strike it once it is taken back, and what
+        // the withdrawal says is a line under it — measured: read in one breath, the line said both.
+        return '<p class="decision-card__facts" data-seat-admitted' . $withdrawAttrs . '>'
+            . '<span class="decision-card__held">'
+            . $this->esc(sprintf($copy['admitted'], (string) ($admitted['scope'] ?? ''), $capability))
+            . ' · ' . $this->esc(implode('; ', $verbs))
+            . ' · ' . $this->esc(sprintf($copy['admitted_by'], (string) ($admitted['admitted_by'] ?? ''), (string) ($admitted['at'] ?? '')))
+            . '</span>'
+            // In works: this admission is kept and suspended until a person admits the capability again (rule 10).
+            . $suspendedHtml
+            . $withdrawButton
+            . '</p>';
+    }
+
+    /**
+     * @param array<string, mixed>  $seat
+     * @param array<string, string> $copy
+     */
+    private function permitsAndClosuresHtml(array $seat, array $copy): string
+    {
+        $html = '';
         // The building permits it holds of what the house built, and the ones an admission closed for it (rule 10).
         $permits = array_values(array_filter(\is_array($seat['permits'] ?? null) ? $seat['permits'] : [], '\is_string'));
         if ($permits !== []) {
@@ -385,6 +420,17 @@ final class DecisionsInboxView
                 . ' · ' . $this->esc(sprintf($copy['admitted_by'], (string) ($closure['closed_by'] ?? ''), (string) ($closure['at'] ?? '')))
                 . '</p>';
         }
+
+        return $html;
+    }
+
+    /**
+     * @param array<string, mixed>  $seat
+     * @param array<string, string> $copy
+     */
+    private function withdrawnHoldingsHtml(array $seat, array $copy): string
+    {
+        $html = '';
         foreach (\is_array($seat['withdrawn'] ?? null) ? $seat['withdrawn'] : [] as $line) {
             if (!\is_array($line)) {
                 continue;
@@ -395,6 +441,16 @@ final class DecisionsInboxView
                 . ' · ' . $this->esc(sprintf($copy['admitted_by'], (string) ($line['withdrawn_by'] ?? ''), (string) ($line['at'] ?? '')))
                 . '</p>';
         }
+
+        return $html;
+    }
+
+    /**
+     * @param array<string, mixed>  $seat
+     * @param array<string, string> $copy
+     */
+    private function waitingAdmissionsHtml(array $seat, array $copy): string
+    {
         $waiting = '';
         foreach (\is_array($seat['unadmitted'] ?? null) ? $seat['unadmitted'] : [] as $card) {
             if (!\is_array($card)) {
@@ -412,7 +468,9 @@ final class DecisionsInboxView
             );
         }
 
-        return $html . ($waiting === '' ? '' : '<details class="decision-card__waiting" data-seat-waiting><summary>' . $this->esc($copy['waiting']) . '</summary><ol class="mui-replay__stream">' . $waiting . '</ol></details>');
+        return $waiting === ''
+            ? ''
+            : '<details class="decision-card__waiting" data-seat-waiting><summary>' . $this->esc($copy['waiting']) . '</summary><ol class="mui-replay__stream">' . $waiting . '</ol></details>';
     }
 
     /**

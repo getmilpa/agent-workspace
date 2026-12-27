@@ -178,49 +178,7 @@ final class AdmissionCardRenderer
             if (!\is_array($verb) || !\is_string($verb['verb'] ?? null)) {
                 continue;
             }
-            $does = [($verb['mutating'] ?? false) === true ? $copy['does_writes'] : $copy['does_reads']];
-            if (($verb['requiresConfirmation'] ?? false) === true) {
-                $does[] = $copy['does_confirms'];
-            }
-            if (\is_string($verb['namedTarget'] ?? null) && $verb['namedTarget'] !== '') {
-                $does[] = sprintf($copy['does_names'], $verb['namedTarget']);
-            }
-            $standing = match ($verb['standing'] ?? null) {
-                'admitted' => $copy['standing_admitted'],
-                'changed' => $copy['standing_changed'],
-                'added' => $copy['standing_added'],
-                'withdrawn' => $copy['standing_withdrawn'],
-                default => '',
-            };
-            $effects = \is_array($verb['effects'] ?? null) ? $verb['effects'] : [];
-            $declared = implode(' · ', array_filter(array_map(
-                static fn (string $axis): string => \is_string($effects[$axis] ?? null) ? $effects[$axis] : '',
-                ['mutation', 'externality', 'reversibility', 'authority'],
-            )));
-            $state = \is_array($verb['state'] ?? null) ? $verb['state'] : null;
-            $paths = $state === null || !\is_array($state['paths'] ?? null) ? [] : array_filter($state['paths'], '\is_string');
-            $where = $state === null
-                ? self::esc($copy['state_none'])
-                : implode(' ', array_map(static fn (string $path): string => '<code>' . self::esc($path) . '</code>', $paths))
-                    . ' ' . self::esc(($state['source'] ?? null) === 'declared' ? $copy['state_declared'] : $copy['state_entities']);
-            $runs = \is_array($verb['runs'] ?? null) ? $verb['runs'] : [];
-            $why = \is_string($runs['why'] ?? null) ? $runs['why'] : '';
-            $how = match ($runs['how'] ?? null) {
-                'reads' => $copy['runs_reads'],
-                'trial' => $copy['runs_trial'],
-                'house' => $copy['runs_house'] . ' — ' . (($runs['pre_image'] ?? false) === true ? $copy['runs_pre'] : $copy['runs_nopre']),
-                'asks' => sprintf($copy['runs_asks'], $why),
-                'refused' => sprintf($copy['runs_refused'], $why),
-                'open' => sprintf($copy['runs_open'], $why),
-                default => '',
-            };
-            $rows .= '<tr data-admit-verb="' . self::esc($verb['verb']) . '">'
-                . '<td><code>' . self::esc($verb['verb']) . '</code>' . ($standing !== '' ? ' <em>' . self::esc($standing) . '</em>' : '') . '</td>'
-                . '<td>' . self::esc(implode(' · ', $does)) . '</td>'
-                . '<td>' . self::esc($declared) . '</td>'
-                . '<td>' . $where . '</td>'
-                . '<td>' . self::esc($how) . '</td>'
-                . '</tr>';
+            $rows .= self::contractRowHtml($verb, $verb['verb'], $copy);
             if (\is_string($verb['description'] ?? null) && $verb['description'] !== '') {
                 $words .= '<li><code>' . self::esc($verb['verb']) . '</code> — ' . self::esc($verb['description']) . '</li>';
             }
@@ -235,6 +193,105 @@ final class AdmissionCardRenderer
 
         return '<table class="decision-card__contract" data-admit-contract><thead><tr>' . $head . '</tr></thead><tbody>' . $rows . '</tbody></table>'
             . ($words === '' ? '' : '<p class="decision-card__facts">' . self::esc($copy['words']) . '</p><ul class="decision-card__words">' . $words . '</ul>');
+    }
+
+    /**
+     * @param array<mixed, mixed>   $verb
+     * @param array<string, string> $copy
+     */
+    private static function contractRowHtml(array $verb, string $name, array $copy): string
+    {
+        $standing = self::verbStanding($verb, $copy);
+
+        return '<tr data-admit-verb="' . self::esc($name) . '">'
+            . '<td><code>' . self::esc($name) . '</code>' . ($standing !== '' ? ' <em>' . self::esc($standing) . '</em>' : '') . '</td>'
+            . '<td>' . self::esc(self::verbDoes($verb, $copy)) . '</td>'
+            . '<td>' . self::esc(self::verbEffects($verb)) . '</td>'
+            . '<td>' . self::verbWhereHtml($verb, $copy) . '</td>'
+            . '<td>' . self::esc(self::verbRuns($verb, $copy)) . '</td>'
+            . '</tr>';
+    }
+
+    /**
+     * @param array<mixed, mixed>   $verb
+     * @param array<string, string> $copy
+     */
+    private static function verbDoes(array $verb, array $copy): string
+    {
+        $does = [($verb['mutating'] ?? false) === true ? $copy['does_writes'] : $copy['does_reads']];
+        if (($verb['requiresConfirmation'] ?? false) === true) {
+            $does[] = $copy['does_confirms'];
+        }
+        if (\is_string($verb['namedTarget'] ?? null) && $verb['namedTarget'] !== '') {
+            $does[] = sprintf($copy['does_names'], $verb['namedTarget']);
+        }
+
+        return implode(' · ', $does);
+    }
+
+    /**
+     * @param array<mixed, mixed>   $verb
+     * @param array<string, string> $copy
+     */
+    private static function verbStanding(array $verb, array $copy): string
+    {
+        return match ($verb['standing'] ?? null) {
+            'admitted' => $copy['standing_admitted'],
+            'changed' => $copy['standing_changed'],
+            'added' => $copy['standing_added'],
+            'withdrawn' => $copy['standing_withdrawn'],
+            default => '',
+        };
+    }
+
+    /**
+     * @param array<mixed, mixed> $verb
+     */
+    private static function verbEffects(array $verb): string
+    {
+        $effects = \is_array($verb['effects'] ?? null) ? $verb['effects'] : [];
+
+        return implode(' · ', array_filter(array_map(
+            static fn (string $axis): string => \is_string($effects[$axis] ?? null) ? $effects[$axis] : '',
+            ['mutation', 'externality', 'reversibility', 'authority'],
+        )));
+    }
+
+    /**
+     * @param array<mixed, mixed>   $verb
+     * @param array<string, string> $copy
+     */
+    private static function verbWhereHtml(array $verb, array $copy): string
+    {
+        $state = \is_array($verb['state'] ?? null) ? $verb['state'] : null;
+        if ($state === null) {
+            return self::esc($copy['state_none']);
+        }
+
+        $paths = \is_array($state['paths'] ?? null) ? array_filter($state['paths'], '\is_string') : [];
+
+        return implode(' ', array_map(static fn (string $path): string => '<code>' . self::esc($path) . '</code>', $paths))
+            . ' ' . self::esc(($state['source'] ?? null) === 'declared' ? $copy['state_declared'] : $copy['state_entities']);
+    }
+
+    /**
+     * @param array<mixed, mixed>   $verb
+     * @param array<string, string> $copy
+     */
+    private static function verbRuns(array $verb, array $copy): string
+    {
+        $runs = \is_array($verb['runs'] ?? null) ? $verb['runs'] : [];
+        $why = \is_string($runs['why'] ?? null) ? $runs['why'] : '';
+
+        return match ($runs['how'] ?? null) {
+            'reads' => $copy['runs_reads'],
+            'trial' => $copy['runs_trial'],
+            'house' => $copy['runs_house'] . ' — ' . (($runs['pre_image'] ?? false) === true ? $copy['runs_pre'] : $copy['runs_nopre']),
+            'asks' => sprintf($copy['runs_asks'], $why),
+            'refused' => sprintf($copy['runs_refused'], $why),
+            'open' => sprintf($copy['runs_open'], $why),
+            default => '',
+        };
     }
 
     private static function shortKey(string $key): string
