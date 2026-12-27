@@ -3,6 +3,24 @@
 All notable changes to milpa/desktop-app are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.98.0](https://github.com/getmilpa/agent-workspace/compare/v0.97.1...v0.98.0) (2026-12-27)
+
+
+### Features
+
+* **workspace:** bind every surface by name for a strict Content-Security-Policy ([07c3f7a](https://github.com/getmilpa/agent-workspace/commit/07c3f7abb5e2c651fc9728b6059d31f039ccc48c))
+* **workspace:** bind every surface by name for strict Content-Security-Policy ([ff2b818](https://github.com/getmilpa/agent-workspace/commit/ff2b8183ba2f65dee54b57733431ca4f8e044dcd))
+
+
+### Bug Fixes
+
+* **web:** write the key of a tab as text and serve files as their type ([afad505](https://github.com/getmilpa/agent-workspace/commit/afad505f4aa264b79be299498ac2664ddb77347b))
+
+
+### Performance Improvements
+
+* **ci:** batch PHP lint, run static checks in parallel, and clear dangling JS test timers ([#169](https://github.com/getmilpa/agent-workspace/issues/169)) ([f809d35](https://github.com/getmilpa/agent-workspace/commit/f809d35176478e68f6968ca69a1fad8a6a28dcc2))
+
 ## [0.97.1](https://github.com/getmilpa/agent-workspace/compare/v0.97.0...v0.97.1) (2026-12-22)
 
 
